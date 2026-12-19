@@ -1,0 +1,69 @@
+# Strsim
+
+`hirsel.ai/strsim@1` is a standalone, zero-authority Unicode string similarity,
+edit distance, and typo-suggestion library for Hirsel. It uses only `std@1` and
+needs no grants. The minimum Hirsel version is 0.5.0.
+
+All metrics operate over Unicode scalar values (`char`), never raw UTF-8 bytes.
+
+## Quick start
+
+Bind the package with `hirsel add hirsel.ai/strsim@1 --as strsim`.
+
+```hirsel
+fn did_you_mean(flag: String, known: List[String]) -> Option[strsim.Suggestion] {
+    strsim.best_match(flag, known, 2)
+}
+```
+
+## Edit distances
+
+* `strsim.levenshtein(a, b) -> u64`: minimum single-scalar insertions,
+  deletions, and substitutions using a two-row `O(min(m, n))`-memory DP buffer
+  after stripping any common prefix in `O(1)` space.
+* `strsim.normalized_levenshtein(a, b) -> f64`: normalized similarity in
+  `[0.0, 1.0]` (`1.0` for identical or both-empty strings).
+* `strsim.osa_distance(a, b) -> u64`: Optimal String Alignment (restricted
+  Damerau-Levenshtein where each substring is edited at most once) in
+  `O(min(m, n))` memory.
+* `strsim.damerau_levenshtein(a, b) -> u64`: true unrestricted
+  Damerau-Levenshtein distance using the linear-space Zhao & Sahni algorithm
+  (satisfies the triangle inequality; e.g. `damerau_levenshtein("ca", "abc") == 2`).
+* `strsim.normalized_damerau_levenshtein(a, b) -> f64`: normalized similarity
+  in `[0.0, 1.0]`.
+* `strsim.hamming(a, b) -> Result[u64, strsim.Error]`: zero-allocation scalar
+  Hamming distance, returning `Error(DifferentLengthArgs(left, right))` when
+  the scalar lengths differ.
+
+## Similarity metrics
+
+* `strsim.jaro(a, b) -> f64`: Jaro similarity in `[0.0, 1.0]`.
+* `strsim.jaro_winkler(a, b) -> f64`: Jaro-Winkler similarity with standard
+  prefix scale `0.1`, max prefix `4`, and threshold `0.7`.
+* `strsim.jaro_winkler_with_prefix_scale(a, b, prefix_scale) -> f64`:
+  Jaro-Winkler with configurable prefix scale (clamped to `[0.0, 0.25]`, with
+  `NaN` treated as `0.0`).
+* `strsim.sorensen_dice(a, b) -> f64`: bigram Sørensen-Dice coefficient
+  ignoring Unicode whitespace scalars.
+
+## Typo suggestions
+
+* `strsim.suggest(query, candidates, max_distance, limit) -> List[strsim.Suggestion]`:
+  ranks up to `limit` unique candidates within unrestricted Damerau-Levenshtein
+  distance `max_distance`, breaking ties deterministically by ascending
+  `distance` and then lexicographical `candidate`.
+* `strsim.best_match(query, candidates, max_distance) -> Option[strsim.Suggestion]`:
+  single-pass convenience helper returning the top ranked `Suggestion` (or
+  `None`).
+
+## Verification
+
+```sh
+hirsel fmt --check .
+hirsel check .
+hirsel test . --rerun
+hirsel pack . --frozen -o /tmp/strsim-1.0.0.hpkg
+hirsel audit . --frozen
+```
+
+See [NOTICES.md](NOTICES.md) for reference revisions and licenses.

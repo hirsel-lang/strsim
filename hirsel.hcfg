@@ -1,0 +1,23 @@
+pkg_v1.Package(
+    name: "hirsel.ai/strsim",
+    version: "1.0.0",
+    min_hirsel: "0.5.0",
+    description: Some(
+        "Zero-authority Unicode string similarity, edit distance, and deterministic typo-suggestion library.",
+    ),
+    topics: Some(["strsim", "levenshtein", "damerau", "jaro", "fuzzy"]),
+    charge: ChargeV1,
+    sources: [
+        ("strsim.hirsel", "strsim"),
+        ("suggest.hirsel", "strsim"),
+    ],
+    dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
+    tests: Some(Tests(
+        sources: [
+            ("laws/strsim_laws.hirsel", "laws"),
+        ],
+        root_limit: Some(67108864),
+        grants: [],
+        runs: [],
+    )),
+)

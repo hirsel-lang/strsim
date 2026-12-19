@@ -1,0 +1,590 @@
+//! Zero-authority Unicode string similarity, edit distance, and typo-suggestion library.
+//!
+//! All metrics operate over Unicode scalar values (`char`), never raw UTF-8 bytes,
+//! matching `rapidfuzz/strsim-rs` semantics.
+
+/// Error returned by string similarity metrics on invalid arguments.
+pub type Error: key = DifferentLengthArgs(left: u64, right: u64)
+
+/// A ranked typo-suggestion match returned by `suggest` and `best_match`.
+pub type Suggestion: key {
+    candidate: String,
+    distance: u64,
+}
+
+fn min2(a: u64, b: u64) -> u64 noalloc {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+fn max2(a: u64, b: u64) -> u64 noalloc {
+    if a > b {
+        a
+    } else {
+        b
+    }
+}
+
+fn min3(a: u64, b: u64, c: u64) -> u64 noalloc {
+    min2(a, min2(b, c))
+}
+
+fn collect_chars(s: String) -> List[char] {
+    let mut out: List[char] = list.with_capacity(string.scalar_count(s))
+    let mut at: u64 = 0
+    while let Some((c, next)) = string.next_scalar(s, at) {
+        list.push(mut out, c)
+        at = next
+    }
+    out
+}
+
+/// Returns the common scalar-aligned byte prefix offset shared by `a` and `b`.
+fn common_prefix_bytes(a: String, b: String) -> u64 noalloc {
+    let mut at: u64 = 0
+    loop {
+        match (string.next_scalar(a, at), string.next_scalar(b, at)) {
+            (Some((ca, na)), Some((cb, _))) if ca == cb => {
+                at = na
+            },
+            _ => return at,
+        }
+    }
+}
+
+fn scalar_count_from(s: String, start: u64) -> u64 noalloc {
+    let mut count: u64 = 0
+    let mut at = start
+    while let Some((_, next)) = string.next_scalar(s, at) {
+        count += 1
+        at = next
+    }
+    count
+}
+
+fn collect_chars_from(s: String, start: u64, count: u64) -> List[char] {
+    let mut out: List[char] = list.with_capacity(count)
+    let mut at = start
+    while let Some((c, next)) = string.next_scalar(s, at) {
+        list.push(mut out, c)
+        at = next
+    }
+    out
+}
+
+/// Calculates the minimum number of single-scalar insertions, deletions, and
+/// substitutions required to transform `a` into `b`.
+///
+/// Runs in `O(m * n)` time and `O(min(m, n))` memory using a two-row DP buffer
+/// after stripping any common Unicode scalar prefix in `O(1)` space.
+pub fn levenshtein(a: String, b: String) -> u64 {
+    let prefix = common_prefix_bytes(a, b)
+    let a_len = scalar_count_from(a, prefix)
+    let b_len = scalar_count_from(b, prefix)
+    if a_len == 0 {
+        return b_len
+    }
+    if b_len == 0 {
+        return a_len
+    }
+    if a_len >= b_len {
+        levenshtein_two_row(a, prefix, b, prefix, b_len)
+    } else {
+        levenshtein_two_row(b, prefix, a, prefix, a_len)
+    }
+}
+
+fn levenshtein_two_row(
+    long: String,
+    long_start: u64,
+    short: String,
+    short_start: u64,
+    short_len: u64,
+) -> u64 {
+    let short_chars = collect_chars_from(short, short_start, short_len)
+    let row_len = short_len + 1
+    let mut prev: List[u64] = list.with_capacity(row_len)
+    for j in 0u64 .. row_len {
+        list.push(mut prev, j)
+    }
+    let mut curr: List[u64] = list.with_capacity(row_len)
+    list.fill(mut curr, row_len, 0u64)
+
+    let mut at = long_start
+    let mut i: u64 = 0
+    while let Some((a_ch, next)) = string.next_scalar(long, at) {
+        curr[0] = i + 1
+        for j in 0u64 .. short_len {
+            let cost: u64 = if a_ch == short_chars[j] {
+                0
+            } else {
+                1
+            }
+            let del = prev[j + 1] + 1
+            let ins = curr[j] + 1
+            let sub = prev[j] + cost
+            curr[j + 1] = min3(del, ins, sub)
+        }
+        let tmp = replace(mut prev, take curr)
+        curr = take tmp
+        at = next
+        i += 1
+    }
+    prev[short_len]
+}
+
+/// Calculates a normalized Levenshtein similarity score in `[0.0, 1.0]`,
+/// where `1.0` means the strings are identical and `0.0` means completely disjoint.
+///
+/// Two empty strings have similarity `1.0`.
+pub fn normalized_levenshtein(a: String, b: String) -> f64 {
+    if string.is_empty(a) && string.is_empty(b) {
+        return 1.0
+    }
+    let a_len = string.scalar_count(a)
+    let b_len = string.scalar_count(b)
+    let dist = levenshtein(a, b)
+    1.0 - float.from_int(dist) / float.from_int(max2(a_len, b_len))
+}
+
+/// Calculates the Optimal String Alignment (OSA / restricted Damerau-Levenshtein)
+/// distance between `a` and `b`.
+///
+/// Allows insertions, deletions, substitutions, and adjacent transpositions,
+/// with the restriction that no substring is edited more than once.
+/// Runs in `O(m * n)` time and `O(min(m, n))` memory.
+pub fn osa_distance(a: String, b: String) -> u64 {
+    let a_len = string.scalar_count(a)
+    let b_len = string.scalar_count(b)
+    if a_len == 0 {
+        return b_len
+    }
+    if b_len == 0 {
+        return a_len
+    }
+    if a_len >= b_len {
+        osa_three_row(a, b, b_len)
+    } else {
+        osa_three_row(b, a, a_len)
+    }
+}
+
+fn osa_three_row(long: String, short: String, short_len: u64) -> u64 {
+    let short_chars = collect_chars_from(short, 0, short_len)
+    let row_len = short_len + 1
+    let mut prev_two: List[u64] = list.with_capacity(row_len)
+    let mut prev: List[u64] = list.with_capacity(row_len)
+    for j in 0u64 .. row_len {
+        list.push(mut prev_two, j)
+        list.push(mut prev, j)
+    }
+    let mut curr: List[u64] = list.with_capacity(row_len)
+    list.fill(mut curr, row_len, 0u64)
+
+    let mut prev_a: char = '\0'
+    let mut at: u64 = 0
+    let mut i: u64 = 0
+    while let Some((a_char, next)) = string.next_scalar(long, at) {
+        curr[0] = i + 1
+        let mut prev_b: char = '\0'
+        for j in 0u64 .. short_len {
+            let b_char = short_chars[j]
+            let cost: u64 = if a_char == b_char {
+                0
+            } else {
+                1
+            }
+            let mut d = min3(curr[j] + 1, prev[j + 1] + 1, prev[j] + cost)
+            if i > 0 && j > 0 && a_char != b_char && a_char == prev_b && b_char == prev_a {
+                d = min2(d, prev_two[j - 1] + 1)
+            }
+            curr[j + 1] = d
+            prev_b = b_char
+        }
+        let old_two = replace(mut prev_two, take prev)
+        let old_curr = replace(mut curr, take old_two)
+        prev = take old_curr
+        prev_a = a_char
+        at = next
+        i += 1
+    }
+    prev[short_len]
+}
+
+fn last_row_get(ascii: Inline[u64, 256], extra: Map[char, u64], c: char) -> u64 noalloc {
+    let code = char.to_u32(c)
+    if code <= 255 {
+        let idx: u64 = int.widen(code)
+        ascii[idx]
+    } else {
+        match map.get(extra, c) {
+            Some(v) => v,
+            None => 0,
+        }
+    }
+}
+
+fn last_row_set(mut ascii: Inline[u64, 256], mut extra: Map[char, u64], c: char, val: u64) {
+    let code = char.to_u32(c)
+    if code <= 255 {
+        let idx: u64 = int.widen(code)
+        ascii[idx] = val
+    } else {
+        map.insert(mut extra, c, val)
+    }
+}
+
+/// Calculates the true unrestricted Damerau-Levenshtein distance between `a` and `b`.
+///
+/// Unlike `osa_distance`, substrings may be edited more than once and the
+/// triangle inequality holds (e.g. `damerau_levenshtein("ca", "abc") == 2`,
+/// whereas `osa_distance("ca", "abc") == 3`).
+///
+/// Uses the linear-space Zhao & Sahni algorithm (`O(m * n)` time, `O(m + n)` space).
+pub fn damerau_levenshtein(a: String, b: String) -> u64 {
+    let len1 = string.scalar_count(a)
+    let len2 = string.scalar_count(b)
+    damerau_levenshtein_with_lens(a, len1, b, len2)
+}
+
+fn damerau_levenshtein_with_lens(a: String, len1: u64, b: String, len2: u64) -> u64 {
+    if len1 == 0 {
+        return len2
+    }
+    if len2 == 0 {
+        return len1
+    }
+    let b_chars = collect_chars_from(b, 0, len2)
+    let max_val = max2(len1, len2) + 1
+    let size = len2 + 2
+
+    let mut ascii_rows: Inline[u64, 256] = [0; 256]
+    let mut extra_rows: Map[char, u64] = map.new()
+
+    let mut fr: List[u64] = list.with_capacity(size)
+    list.fill(mut fr, size, max_val)
+    let mut r1: List[u64] = list.with_capacity(size)
+    list.fill(mut r1, size, max_val)
+    let mut r: List[u64] = list.with_capacity(size)
+    list.push(mut r, max_val)
+    for j in 0u64 .. len2 + 1 {
+        list.push(mut r, j)
+    }
+
+    let mut at_a: u64 = 0
+    let mut i: u64 = 1
+    while let Some((ch1, next_a)) = string.next_scalar(a, at_a) {
+        let tmp = replace(mut r, take r1)
+        r1 = take tmp
+        // Row and column indices are stored shifted by +1 (0 = unseen) so all
+        // distance differences remain strictly positive unsigned u64 values.
+        let mut last_col_plus1: u64 = 0
+        let mut last_i2l1 = r[1]
+        r[1] = i
+        let mut t = max_val
+
+        for j0 in 0u64 .. len2 {
+            let j = j0 + 1
+            let ch2 = b_chars[j0]
+            let cost: u64 = if ch1 == ch2 {
+                0
+            } else {
+                1
+            }
+            let diag = r1[j] + cost
+            let left = r[j] + 1
+            let up = r1[j + 1] + 1
+            let mut temp = min3(diag, left, up)
+
+            if ch1 == ch2 {
+                last_col_plus1 = j + 1
+                fr[j + 1] = r1[j - 1]
+                t = last_i2l1
+            } else {
+                let k_plus1 = last_row_get(ascii_rows, extra_rows, ch2)
+                let j_diff = (j + 1) - last_col_plus1
+                let i_diff = (i + 1) - k_plus1
+                if j_diff == 1 {
+                    let transpose = fr[j + 1] + i_diff
+                    temp = min2(temp, transpose)
+                } else if i_diff == 1 {
+                    let transpose = t + j_diff
+                    temp = min2(temp, transpose)
+                }
+            }
+
+            last_i2l1 = r[j + 1]
+            r[j + 1] = temp
+        }
+
+        last_row_set(mut ascii_rows, mut extra_rows, ch1, i + 1)
+        at_a = next_a
+        i += 1
+    }
+
+    r[len2 + 1]
+}
+
+/// Calculates a normalized unrestricted Damerau-Levenshtein similarity score
+/// in `[0.0, 1.0]`, where `1.0` means the strings are identical.
+///
+/// Two empty strings have similarity `1.0`.
+pub fn normalized_damerau_levenshtein(a: String, b: String) -> f64 {
+    if string.is_empty(a) && string.is_empty(b) {
+        return 1.0
+    }
+    let len1 = string.scalar_count(a)
+    let len2 = string.scalar_count(b)
+    let dist = damerau_levenshtein_with_lens(a, len1, b, len2)
+    1.0 - float.from_int(dist) / float.from_int(max2(len1, len2))
+}
+
+/// Calculates the Hamming distance (number of positions where Unicode scalars
+/// differ) between two equal-length strings.
+///
+/// Returns `Error(DifferentLengthArgs(left, right))` when the two strings have
+/// different Unicode scalar lengths. Allocates nothing.
+pub fn hamming(a: String, b: String) -> Result[u64, Error] noalloc {
+    let mut at_a: u64 = 0
+    let mut at_b: u64 = 0
+    let mut len_a: u64 = 0
+    let mut len_b: u64 = 0
+    let mut diff: u64 = 0
+    loop {
+        match (string.next_scalar(a, at_a), string.next_scalar(b, at_b)) {
+            (Some((ca, na)), Some((cb, nb))) => {
+                if ca != cb {
+                    diff += 1
+                }
+                at_a = na
+                at_b = nb
+                len_a += 1
+                len_b += 1
+            },
+            (None, None) => return Ok(diff),
+            (Some((_, na)), None) => {
+                len_a += 1 + scalar_count_from(a, na)
+                return Error(DifferentLengthArgs(left: len_a, right: len_b))
+            },
+            (None, Some((_, nb))) => {
+                len_b += 1 + scalar_count_from(b, nb)
+                return Error(DifferentLengthArgs(left: len_a, right: len_b))
+            },
+        }
+    }
+}
+
+/// Calculates the Jaro similarity between `a` and `b` in `[0.0, 1.0]`.
+///
+/// Two empty strings have similarity `1.0`; an empty string compared with a
+/// non-empty string has similarity `0.0`.
+pub fn jaro(a: String, b: String) -> f64 {
+    if string.is_empty(a) && string.is_empty(b) {
+        return 1.0
+    }
+    if string.is_empty(a) || string.is_empty(b) {
+        return 0.0
+    }
+    let a_chars = collect_chars(a)
+    let b_chars = collect_chars(b)
+    let a_len = list.len(a_chars)
+    let b_len = list.len(b_chars)
+
+    let search_range = int.saturating_sub(max2(a_len, b_len) / 2, 1)
+
+    let mut a_flags: List[bool] = list.with_capacity(a_len)
+    list.fill(mut a_flags, a_len, false)
+    let mut b_flags: List[bool] = list.with_capacity(b_len)
+    list.fill(mut b_flags, b_len, false)
+
+    let mut matches: u64 = 0
+    for i in 0u64 .. a_len {
+        let min_bound = int.saturating_sub(i, search_range)
+        let max_bound = min2(b_len, i + search_range + 1)
+        let a_ch = a_chars[i]
+        for j in min_bound .. max_bound {
+            if !b_flags[j] && a_ch == b_chars[j] {
+                a_flags[i] = true
+                b_flags[j] = true
+                matches += 1
+                break
+            }
+        }
+    }
+
+    if matches == 0 {
+        return 0.0
+    }
+
+    let mut transpositions: u64 = 0
+    let mut k: u64 = 0
+    for i in 0u64 .. a_len {
+        if a_flags[i] {
+            while !b_flags[k] {
+                k += 1
+            }
+            if a_chars[i] != b_chars[k] {
+                transpositions += 1
+            }
+            k += 1
+        }
+    }
+    transpositions /= 2
+
+    let m: f64 = float.from_int(matches)
+    let m_minus_t: f64 = float.from_int(matches - transpositions)
+    (m / float.from_int(a_len) + m / float.from_int(b_len) + m_minus_t / m) / 3.0
+}
+
+/// Calculates the Jaro-Winkler similarity between `a` and `b` using a
+/// caller-specified `prefix_scale` (clamped to `[0.0, 0.25]`, with `NaN`
+/// treated as `0.0` so the result always lies in `[0.0, 1.0]`).
+///
+/// Uses the standard Winkler threshold (`0.7`) and maximum prefix length (`4`).
+pub fn jaro_winkler_with_prefix_scale(a: String, b: String, prefix_scale: f64) -> f64 {
+    let sim = jaro(a, b)
+    if !float.gt(sim, 0.7) {
+        return sim
+    }
+    let scale: f64 = if !float.ge(prefix_scale, 0.0) {
+        0.0
+    } else if float.gt(prefix_scale, 0.25) {
+        0.25
+    } else {
+        prefix_scale
+    }
+    let mut prefix_len: u64 = 0
+    let mut at_a: u64 = 0
+    let mut at_b: u64 = 0
+    while prefix_len < 4 {
+        match (string.next_scalar(a, at_a), string.next_scalar(b, at_b)) {
+            (Some((ca, na)), Some((cb, nb))) if ca == cb => {
+                prefix_len += 1
+                at_a = na
+                at_b = nb
+            },
+            _ => break,
+        }
+    }
+    sim + scale * float.from_int(prefix_len) * (1.0 - sim)
+}
+
+/// Calculates the Jaro-Winkler similarity between `a` and `b` using the
+/// standard Winkler prefix scale (`0.1`), maximum prefix length (`4`), and
+/// boost threshold (`0.7`).
+pub fn jaro_winkler(a: String, b: String) -> f64 {
+    jaro_winkler_with_prefix_scale(a, b, 0.1)
+}
+
+fn bigram_key(a: char, b: char) -> u64 noalloc {
+    let hi: u64 = int.widen(char.to_u32(a))
+    let lo: u64 = int.widen(char.to_u32(b))
+    (hi << 32) | lo
+}
+
+fn next_non_whitespace(s: String, start: u64) -> Option[(char, u64)] noalloc {
+    let mut at = start
+    while let Some((c, next)) = string.next_scalar(s, at) {
+        if !std.char.is_whitespace(c) {
+            return Some((c, next))
+        }
+        at = next
+    }
+    None
+}
+
+fn equal_ignoring_whitespace(a: String, b: String) -> bool noalloc {
+    let mut at_a: u64 = 0
+    let mut at_b: u64 = 0
+    loop {
+        match (next_non_whitespace(a, at_a), next_non_whitespace(b, at_b)) {
+            (Some((ca, na)), Some((cb, nb))) => {
+                if ca != cb {
+                    return false
+                }
+                at_a = na
+                at_b = nb
+            },
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+/// Calculates the bigram Sørensen-Dice similarity coefficient between `a` and
+/// `b` in `[0.0, 1.0]`, ignoring Unicode whitespace scalars to match
+/// `rapidfuzz/strsim-rs`.
+pub fn sorensen_dice(a: String, b: String) -> f64 {
+    let mut a_bigrams: Map[u64, u64] = map.new()
+    let mut len1: u64 = 0
+    let mut prev_a: char = '\0'
+    let mut has_prev_a = false
+    let mut at_a: u64 = 0
+    while let Some((c, next)) = next_non_whitespace(a, at_a) {
+        if has_prev_a {
+            let key = bigram_key(prev_a, c)
+            map.update_or_insert(
+                mut a_bigrams,
+                key,
+                0u64,
+                fn(mut count: u64) {
+                    count += 1
+                },
+            )
+        }
+        prev_a = c
+        has_prev_a = true
+        len1 += 1
+        at_a = next
+    }
+
+    if len1 < 2 {
+        return if equal_ignoring_whitespace(a, b) {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    let mut intersection: u64 = 0
+    let mut len2: u64 = 0
+    let mut prev_b: char = '\0'
+    let mut has_prev_b = false
+    let mut at_b: u64 = 0
+    while let Some((c, next)) = next_non_whitespace(b, at_b) {
+        if has_prev_b {
+            let key = bigram_key(prev_b, c)
+            let hit = match map.update(
+                mut a_bigrams,
+                key,
+                fn(mut count: u64) -> bool {
+                    if count > 0 {
+                        count -= 1
+                        true
+                    } else {
+                        false
+                    }
+                },
+            ) {
+                Some(matched) => matched,
+                None => false,
+            }
+            if hit {
+                intersection += 1
+            }
+        }
+        prev_b = c
+        has_prev_b = true
+        len2 += 1
+        at_b = next
+    }
+
+    if len2 < 2 {
+        return 0.0
+    }
+
+    float.from_int(2 * intersection) / float.from_int(len1 + len2 - 2)
+}

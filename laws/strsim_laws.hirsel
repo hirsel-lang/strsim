@@ -1,0 +1,864 @@
+//! Comprehensive law suite for `hirsel.ai/strsim`.
+//!
+//! Ports the full `rapidfuzz/strsim-rs` unit and integration test suites and adds
+//! Unicode/emoji edge cases, configurable Jaro-Winkler scale checks, a 2D
+//! Lowrance-Wagner cross-check oracle for linear-space Damerau-Levenshtein,
+//! metric-axiom (symmetry & triangle inequality) properties, and deterministic
+//! typo-suggestion laws.
+
+fn check_u64(got: u64, want: u64, msg: String) -> Result[(), String] {
+    if got == want {
+        Ok(())
+    } else {
+        Error(string.from(msg))
+    }
+}
+
+fn check_f64_delta(got: f64, want: f64, delta: f64, msg: String) -> Result[(), String] {
+    let diff = float.abs(got - want)
+    if float.le(diff, delta) {
+        Ok(())
+    } else {
+        Error(string.from(msg))
+    }
+}
+
+fn check_f64_eq(got: f64, want: f64, msg: String) -> Result[(), String] {
+    if float.eq(got, want) {
+        Ok(())
+    } else {
+        Error(string.from(msg))
+    }
+}
+
+fn check_hamming_ok(a: String, b: String, want: u64, msg: String) -> Result[(), String] {
+    match strsim.hamming(a, b) {
+        Ok(got) if got == want => Ok(()),
+        _ => Error(string.from(msg)),
+    }
+}
+
+fn check_hamming_err(
+    a: String,
+    b: String,
+    want_left: u64,
+    want_right: u64,
+    msg: String,
+) -> Result[(), String] {
+    match strsim.hamming(a, b) {
+        Error(DifferentLengthArgs(left, right)) if left == want_left && right == want_right => {
+            Ok(())
+        },
+        _ => Error(string.from(msg)),
+    }
+}
+
+fn check_suggestions(
+    got: List[strsim.Suggestion],
+    want: List[strsim.Suggestion],
+    msg: String,
+) -> Result[(), String] {
+    if list.len(got) != list.len(want) {
+        return Error(string.from(msg))
+    }
+    for i in 0u64 .. list.len(got) {
+        if got[i] != want[i] {
+            return Error(string.from(msg))
+        }
+    }
+    Ok(())
+}
+
+// ============================================================================
+// Hamming distance (ported from rapidfuzz/strsim-rs + Unicode edge cases)
+// ============================================================================
+
+@test
+pub fn hamming_strsim_rs_suite() -> Result[(), String] {
+    check_hamming_ok("", "", 0, "hamming empty")?
+    check_hamming_ok("hamming", "hamming", 0, "hamming same")?
+    check_hamming_ok("hamming", "hammers", 3, "hamming diff")?
+    check_hamming_ok("hamming", "h香mmüng", 2, "hamming diff multibyte")?
+    check_hamming_ok("Friedrich Nietzs", "Jean-Paul Sartre", 14, "hamming names")?
+    check_hamming_err("ham", "hamming", 3, 7, "hamming unequal left shorter")?
+    check_hamming_err("hamming", "ham", 7, 3, "hamming unequal right shorter")?
+    // Same UTF-8 byte length (6 bytes) but different Unicode scalar counts (2 vs 6).
+    check_hamming_err("香香", "abcdef", 2, 6, "hamming same bytes different scalars")?
+    check_hamming_ok("😀🎉🚀", "😀🚀🎉", 2, "hamming emoji scalars")?
+    check_hamming_ok("café", "cafe", 1, "hamming accented scalar")?
+    Ok(())
+}
+
+// ============================================================================
+// Levenshtein & Normalized Levenshtein (ported from rapidfuzz/strsim-rs)
+// ============================================================================
+
+@test
+pub fn levenshtein_strsim_rs_suite() -> Result[(), String] {
+    check_u64(strsim.levenshtein("", ""), 0, "lev empty")?
+    check_u64(strsim.levenshtein("levenshtein", "levenshtein"), 0, "lev same")?
+    check_u64(strsim.levenshtein("kitten", "sitting"), 3, "lev diff short")?
+    check_u64(strsim.levenshtein("hello, world", "bye, world"), 5, "lev diff with space")?
+    check_u64(strsim.levenshtein("öঙ香", "abc"), 3, "lev multibyte a")?
+    check_u64(strsim.levenshtein("abc", "öঙ香"), 3, "lev multibyte b")?
+    check_u64(
+        strsim.levenshtein(
+            "The quick brown fox jumped over the angry dog.",
+            "Lorem ipsum dolor sit amet, dicta latine an eam.",
+        ),
+        37,
+        "lev diff longer",
+    )?
+    check_u64(strsim.levenshtein("", "sitting"), 7, "lev first empty")?
+    check_u64(strsim.levenshtein("kitten", ""), 6, "lev second empty")?
+    // Common prefix fast-path & asymmetry in length (short vs long)
+    check_u64(strsim.levenshtein("prefix_only", "prefix_only_extra"), 6, "lev prefix right")?
+    check_u64(strsim.levenshtein("prefix_only_extra", "prefix_only"), 6, "lev prefix left")?
+    check_u64(strsim.levenshtein("😀🎉🚀", "😀🚀"), 1, "lev emoji delete")?
+    check_u64(strsim.levenshtein("café", "cafe"), 1, "lev accented")?
+    Ok(())
+}
+
+@test
+pub fn normalized_levenshtein_strsim_rs_suite() -> Result[(), String] {
+    check_f64_delta(
+        strsim.normalized_levenshtein("kitten", "sitting"),
+        0.57142,
+        1e-5,
+        "norm lev diff short",
+    )?
+    check_f64_eq(strsim.normalized_levenshtein("", ""), 1.0, "norm lev both empty")?
+    check_f64_eq(strsim.normalized_levenshtein("", "second"), 0.0, "norm lev first empty")?
+    check_f64_eq(strsim.normalized_levenshtein("first", ""), 0.0, "norm lev second empty")?
+    check_f64_eq(
+        strsim.normalized_levenshtein("identical", "identical"),
+        1.0,
+        "norm lev identical",
+    )?
+    check_f64_eq(strsim.normalized_levenshtein("string", "string"), 1.0, "norm lev doc")?
+    check_f64_delta(strsim.normalized_levenshtein("café", "cafe"), 0.75, 1e-12, "norm lev accent")?
+    Ok(())
+}
+
+// ============================================================================
+// OSA distance (ported from rapidfuzz/strsim-rs)
+// ============================================================================
+
+@test
+pub fn osa_distance_strsim_rs_suite() -> Result[(), String] {
+    check_u64(strsim.osa_distance("", ""), 0, "osa empty")?
+    check_u64(strsim.osa_distance("damerau", "damerau"), 0, "osa same")?
+    check_u64(strsim.osa_distance("", "damerau"), 7, "osa first empty")?
+    check_u64(strsim.osa_distance("damerau", ""), 7, "osa second empty")?
+    check_u64(strsim.osa_distance("ca", "abc"), 3, "osa ca vs abc")?
+    check_u64(strsim.osa_distance("ac", "cba"), 3, "osa ac vs cba")?
+    check_u64(strsim.osa_distance("ab", "bca"), 3, "osa ab vs bca")?
+    check_u64(strsim.osa_distance("damerau", "aderua"), 3, "osa diff short")?
+    check_u64(strsim.osa_distance("aderua", "damerau"), 3, "osa diff reversed")?
+    check_u64(strsim.osa_distance("öঙ香", "abc"), 3, "osa multibyte a")?
+    check_u64(strsim.osa_distance("abc", "öঙ香"), 3, "osa multibyte b")?
+    check_u64(strsim.osa_distance("damerau", "aderuaxyz"), 6, "osa unequal len")?
+    check_u64(strsim.osa_distance("aderuaxyz", "damerau"), 6, "osa unequal len rev")?
+    check_u64(strsim.osa_distance("Stewart", "Colbert"), 5, "osa comedians")?
+    check_u64(strsim.osa_distance("abcdefghijkl", "bacedfgihjlk"), 4, "osa many transpositions")?
+    check_u64(
+        strsim.osa_distance(
+            "The quick brown fox jumped over the angry dog.",
+            "Lehem ipsum dolor sit amet, dicta latine an eam.",
+        ),
+        36,
+        "osa diff longer",
+    )?
+    check_u64(strsim.osa_distance("foobar", "ofobar"), 1, "osa beginning transposition")?
+    check_u64(strsim.osa_distance("specter", "spectre"), 1, "osa end transposition")?
+    check_u64(strsim.osa_distance("a cat", "an abct"), 4, "osa restricted edit")?
+    check_u64(strsim.osa_distance("😀🎉🚀", "😀🚀🎉"), 1, "osa emoji transposition")?
+    Ok(())
+}
+
+// ============================================================================
+// True Damerau-Levenshtein & Normalized (ported from rapidfuzz/strsim-rs)
+// ============================================================================
+
+@test
+pub fn damerau_levenshtein_strsim_rs_suite() -> Result[(), String] {
+    check_u64(strsim.damerau_levenshtein("", ""), 0, "dl empty")?
+    check_u64(strsim.damerau_levenshtein("damerau", "damerau"), 0, "dl same")?
+    check_u64(strsim.damerau_levenshtein("", "damerau"), 7, "dl first empty")?
+    check_u64(strsim.damerau_levenshtein("damerau", ""), 7, "dl second empty")?
+    // Key unrestricted cases where damerau_levenshtein != osa_distance:
+    check_u64(strsim.damerau_levenshtein("ca", "abc"), 2, "dl ca vs abc")?
+    check_u64(strsim.damerau_levenshtein("abc", "ca"), 2, "dl abc vs ca")?
+    check_u64(strsim.damerau_levenshtein("ac", "cba"), 2, "dl ac vs cba")?
+    check_u64(strsim.damerau_levenshtein("ab", "bca"), 2, "dl ab vs bca")?
+    check_u64(strsim.damerau_levenshtein("a cat", "an abct"), 3, "dl unrestricted edit")?
+    // Remaining strsim-rs suite vectors:
+    check_u64(strsim.damerau_levenshtein("damerau", "aderua"), 3, "dl diff short")?
+    check_u64(strsim.damerau_levenshtein("aderua", "damerau"), 3, "dl diff reversed")?
+    check_u64(strsim.damerau_levenshtein("öঙ香", "abc"), 3, "dl multibyte a")?
+    check_u64(strsim.damerau_levenshtein("abc", "öঙ香"), 3, "dl multibyte b")?
+    check_u64(strsim.damerau_levenshtein("damerau", "aderuaxyz"), 6, "dl unequal len")?
+    check_u64(strsim.damerau_levenshtein("aderuaxyz", "damerau"), 6, "dl unequal len rev")?
+    check_u64(strsim.damerau_levenshtein("Stewart", "Colbert"), 5, "dl comedians")?
+    check_u64(
+        strsim.damerau_levenshtein("abcdefghijkl", "bacedfgihjlk"),
+        4,
+        "dl many transpositions",
+    )?
+    check_u64(
+        strsim.damerau_levenshtein(
+            "The quick brown fox jumped over the angry dog.",
+            "Lehem ipsum dolor sit amet, dicta latine an eam.",
+        ),
+        36,
+        "dl diff longer",
+    )?
+    check_u64(strsim.damerau_levenshtein("foobar", "ofobar"), 1, "dl beginning transposition")?
+    check_u64(strsim.damerau_levenshtein("specter", "spectre"), 1, "dl end transposition")?
+    // Multi-byte unrestricted transposition + insertion (non-ASCII map path):
+    check_u64(strsim.damerau_levenshtein("香ö", "öঙ香"), 2, "dl multibyte unrestricted")?
+    check_u64(strsim.osa_distance("香ö", "öঙ香"), 3, "osa multibyte restricted")?
+    check_u64(strsim.damerau_levenshtein("🚀😀", "😀🎉🚀"), 2, "dl emoji unrestricted")?
+    Ok(())
+}
+
+@test
+pub fn normalized_damerau_levenshtein_strsim_rs_suite() -> Result[(), String] {
+    check_f64_delta(
+        strsim.normalized_damerau_levenshtein("levenshtein", "löwenbräu"),
+        0.27272,
+        1e-5,
+        "norm dl diff short",
+    )?
+    check_f64_eq(strsim.normalized_damerau_levenshtein("", ""), 1.0, "norm dl empty")?
+    check_f64_eq(strsim.normalized_damerau_levenshtein("", "flower"), 0.0, "norm dl first empty")?
+    check_f64_eq(strsim.normalized_damerau_levenshtein("tree", ""), 0.0, "norm dl second empty")?
+    check_f64_eq(
+        strsim.normalized_damerau_levenshtein("sunglasses", "sunglasses"),
+        1.0,
+        "norm dl identical",
+    )?
+    Ok(())
+}
+
+// ============================================================================
+// Jaro & Jaro-Winkler (ported from rapidfuzz/strsim-rs + custom prefix scale)
+// ============================================================================
+
+@test
+pub fn jaro_strsim_rs_suite() -> Result[(), String] {
+    check_f64_eq(strsim.jaro("", ""), 1.0, "jaro both empty")?
+    check_f64_eq(strsim.jaro("", "jaro"), 0.0, "jaro first empty")?
+    check_f64_eq(strsim.jaro("distance", ""), 0.0, "jaro second empty")?
+    check_f64_eq(strsim.jaro("jaro", "jaro"), 1.0, "jaro same")?
+    check_f64_delta(strsim.jaro("testabctest", "testöঙ香test"), 0.818, 0.001, "jaro multibyte a")?
+    check_f64_delta(strsim.jaro("testöঙ香test", "testabctest"), 0.818, 0.001, "jaro multibyte b")?
+    check_f64_delta(strsim.jaro("dixon", "dicksonx"), 0.767, 0.001, "jaro diff short")?
+    check_f64_eq(strsim.jaro("a", "b"), 0.0, "jaro diff one char")?
+    check_f64_eq(strsim.jaro("a", "a"), 1.0, "jaro same one char")?
+    check_f64_delta(strsim.jaro("a", "ab"), 0.83, 0.01, "jaro one and two")?
+    check_f64_delta(strsim.jaro("ab", "a"), 0.83, 0.01, "jaro two and one")?
+    check_f64_delta(strsim.jaro("dwayne", "duane"), 0.822, 0.001, "jaro no transposition")?
+    check_f64_delta(strsim.jaro("martha", "marhta"), 0.944, 0.001, "jaro transposition 1")?
+    check_f64_delta(strsim.jaro("a jke", "jane a k"), 0.6, 0.001, "jaro transposition 2")?
+    check_f64_delta(
+        strsim.jaro("Friedrich Nietzsche", "Jean-Paul Sartre"),
+        0.392,
+        0.001,
+        "jaro names",
+    )?
+    Ok(())
+}
+
+@test
+pub fn jaro_winkler_strsim_rs_suite() -> Result[(), String] {
+    check_f64_eq(strsim.jaro_winkler("", ""), 1.0, "jw both empty")?
+    check_f64_eq(strsim.jaro_winkler("", "jaro-winkler"), 0.0, "jw first empty")?
+    check_f64_eq(strsim.jaro_winkler("distance", ""), 0.0, "jw second empty")?
+    check_f64_eq(strsim.jaro_winkler("Jaro-Winkler", "Jaro-Winkler"), 1.0, "jw same")?
+    check_f64_delta(
+        strsim.jaro_winkler("testabctest", "testöঙ香test"),
+        0.89,
+        0.001,
+        "jw multibyte a",
+    )?
+    check_f64_delta(
+        strsim.jaro_winkler("testöঙ香test", "testabctest"),
+        0.89,
+        0.001,
+        "jw multibyte b",
+    )?
+    check_f64_delta(strsim.jaro_winkler("dixon", "dicksonx"), 0.813, 0.001, "jw diff short a")?
+    check_f64_delta(strsim.jaro_winkler("dicksonx", "dixon"), 0.813, 0.001, "jw diff short b")?
+    check_f64_eq(strsim.jaro_winkler("a", "b"), 0.0, "jw diff one char")?
+    check_f64_eq(strsim.jaro_winkler("a", "a"), 1.0, "jw same one char")?
+    check_f64_delta(strsim.jaro_winkler("dwayne", "duane"), 0.84, 0.001, "jw no transposition")?
+    check_f64_delta(strsim.jaro_winkler("martha", "marhta"), 0.961, 0.001, "jw transposition 1")?
+    check_f64_delta(strsim.jaro_winkler("a jke", "jane a k"), 0.6, 0.001, "jw transposition 2")?
+    check_f64_delta(
+        strsim.jaro_winkler("Friedrich Nietzsche", "Fran-Paul Sartre"),
+        0.452,
+        0.001,
+        "jw names",
+    )?
+    check_f64_delta(
+        strsim.jaro_winkler("cheeseburger", "cheese fries"),
+        0.866,
+        0.001,
+        "jw long prefix",
+    )?
+    check_f64_delta(strsim.jaro_winkler("Thorkel", "Thorgier"), 0.868, 0.001, "jw more names")?
+    check_f64_delta(strsim.jaro_winkler("Dinsdale", "D"), 0.738, 0.001, "jw length of one")?
+    check_f64_delta(
+        strsim.jaro_winkler("thequickbrownfoxjumpedoverx", "thequickbrownfoxjumpedovery"),
+        0.98519,
+        1e-5,
+        "jw very long prefix",
+    )?
+    Ok(())
+}
+
+@test
+pub fn jaro_winkler_prefix_scale_behavior() -> Result[(), String] {
+    let a = "martha"
+    let b = "marhta"
+    let base = strsim.jaro(a, b)
+    // Scale 0.0 equals plain Jaro.
+    check_f64_eq(strsim.jaro_winkler_with_prefix_scale(a, b, 0.0), base, "scale 0.0 == jaro")?
+    // Scale 0.1 matches jaro_winkler.
+    check_f64_eq(
+        strsim.jaro_winkler_with_prefix_scale(a, b, 0.1),
+        strsim.jaro_winkler(a, b),
+        "scale 0.1 == jw",
+    )?
+    // Scale 0.2 gives double boost (prefix "mar" has length 3).
+    let expected_02 = base + 0.2 * 3.0 * (1.0 - base)
+    check_f64_delta(
+        strsim.jaro_winkler_with_prefix_scale(a, b, 0.2),
+        expected_02,
+        1e-12,
+        "scale 0.2 boost",
+    )?
+    // Negative and NaN scales clamp to 0.0.
+    check_f64_eq(
+        strsim.jaro_winkler_with_prefix_scale(a, b, -0.5),
+        base,
+        "negative scale clamps to 0.0",
+    )?
+    let nan = float.from_bits64(0x7ff8000000000000)
+    check_f64_eq(strsim.jaro_winkler_with_prefix_scale(a, b, nan), base, "NaN scale clamps to 0.0")?
+    // Scale > 0.25 clamps to 0.25 so score stays <= 1.0 even with prefix length 4.
+    let s_max = strsim.jaro_winkler_with_prefix_scale("cheeseburger", "cheese fries", 1.0)
+    let s_025 = strsim.jaro_winkler_with_prefix_scale("cheeseburger", "cheese fries", 0.25)
+    check_f64_eq(s_max, s_025, "scale > 0.25 clamps to 0.25")?
+    if !float.le(s_max, 1.0) {
+        return Error("jaro_winkler_with_prefix_scale exceeded 1.0")
+    }
+    // Below threshold (<= 0.7): no boost regardless of prefix scale.
+    let low_base = strsim.jaro("a jke", "jane a k")
+    check_f64_eq(
+        strsim.jaro_winkler_with_prefix_scale("a jke", "jane a k", 0.25),
+        low_base,
+        "below threshold unboosted",
+    )?
+    Ok(())
+}
+
+// ============================================================================
+// Sørensen-Dice (ported from rapidfuzz/strsim-rs)
+// ============================================================================
+
+@test
+pub fn sorensen_dice_strsim_rs_suite() -> Result[(), String] {
+    check_f64_eq(strsim.sorensen_dice("a", "a"), 1.0, "sd a a")?
+    check_f64_eq(strsim.sorensen_dice("a", "b"), 0.0, "sd a b")?
+    check_f64_eq(strsim.sorensen_dice("", ""), 1.0, "sd empty")?
+    check_f64_eq(strsim.sorensen_dice("a", ""), 0.0, "sd a empty")?
+    check_f64_eq(strsim.sorensen_dice("", "a"), 0.0, "sd empty a")?
+    check_f64_eq(strsim.sorensen_dice("apple event", "apple    event"), 1.0, "sd whitespace")?
+    check_f64_delta(strsim.sorensen_dice("iphone", "iphone x"), 0.90909, 1e-5, "sd iphone")?
+    check_f64_eq(strsim.sorensen_dice("french", "quebec"), 0.0, "sd french quebec")?
+    check_f64_eq(strsim.sorensen_dice("france", "france"), 1.0, "sd france")?
+    check_f64_delta(strsim.sorensen_dice("fRaNce", "france"), 0.2, 1e-5, "sd case")?
+    check_f64_delta(strsim.sorensen_dice("healed", "sealed"), 0.8, 1e-5, "sd healed sealed")?
+    check_f64_eq(strsim.sorensen_dice("ferris", "ferris"), 1.0, "sd ferris")?
+    check_f64_delta(
+        strsim.sorensen_dice("feris", "ferris"),
+        0.8888888888888888,
+        1e-12,
+        "sd feris ferris",
+    )?
+    // Whitespace ignored even when < 2 non-whitespace chars remain:
+    check_f64_eq(strsim.sorensen_dice("", " "), 1.0, "sd empty space")?
+    check_f64_eq(strsim.sorensen_dice("a", "a "), 1.0, "sd a vs a space")?
+    check_f64_eq(strsim.sorensen_dice("a", "b "), 0.0, "sd a vs b space")?
+    check_f64_eq(strsim.sorensen_dice("ab", "a"), 0.0, "sd len1>=2 len2<2")?
+    check_f64_eq(strsim.sorensen_dice("a", "ab"), 0.0, "sd len1<2 len2>=2")?
+    // Non-ASCII Unicode whitespace (NBSP U+00A0, IDEOGRAPHIC SPACE U+3000):
+    check_f64_eq(strsim.sorensen_dice("a\u{00a0}b", "a\u{3000}b"), 1.0, "sd unicode whitespace")?
+    // Multi-byte astral & accented chars:
+    check_f64_delta(strsim.sorensen_dice("c𝄞", "ac𝄞é"), 0.5, 1e-5, "sd astral scalars")?
+    check_f64_delta(
+        strsim.sorensen_dice("web applications", "applications of the web"),
+        0.78788,
+        1e-5,
+        "sd web applications",
+    )?
+    check_f64_delta(
+        strsim.sorensen_dice("this will have a typo somewhere", "this will huve a typo somewhere"),
+        0.92,
+        1e-5,
+        "sd typo",
+    )?
+    check_f64_delta(
+        strsim.sorensen_dice(
+            "Olive-green table for sale, in extremely good condition.",
+            "For sale: table in very good  condition, olive green in colour.",
+        ),
+        0.60606,
+        1e-5,
+        "sd table 1",
+    )?
+    check_f64_delta(
+        strsim.sorensen_dice(
+            "Olive-green table for sale, in extremely good condition.",
+            "For sale: green Subaru Impreza, 210,000 miles",
+        ),
+        0.25581,
+        1e-5,
+        "sd table 2",
+    )?
+    check_f64_delta(
+        strsim.sorensen_dice(
+            "Olive-green table for sale, in extremely good condition.",
+            "Wanted: mountain bike with at least 21 gears.",
+        ),
+        0.14118,
+        1e-5,
+        "sd table 3",
+    )?
+    check_f64_delta(
+        strsim.sorensen_dice("this has one extra word", "this has one word"),
+        0.77419,
+        1e-5,
+        "sd extra word",
+    )?
+    Ok(())
+}
+
+// ============================================================================
+// Reference 2D Lowrance-Wagner oracle vs linear-space Zhao & Sahni DL
+// ============================================================================
+
+fn chars_of(s: String) -> List[char] {
+    let mut out: List[char] = list.new()
+    let mut at: u64 = 0
+    while let Some((c, next)) = string.next_scalar(s, at) {
+        list.push(mut out, c)
+        at = next
+    }
+    out
+}
+
+fn oracle_damerau_levenshtein(a: String, b: String) -> u64 {
+    let ac = chars_of(a)
+    let bc = chars_of(b)
+    let a_len = list.len(ac)
+    let b_len = list.len(bc)
+    if a_len == 0 {
+        return b_len
+    }
+    if b_len == 0 {
+        return a_len
+    }
+    let width = a_len + 2
+    let mut d: List[u64] = list.with_capacity((a_len + 2) * (b_len + 2))
+    list.fill(mut d, (a_len + 2) * (b_len + 2), 0u64)
+    let max_dist = a_len + b_len
+    d[0] = max_dist
+    for i in 0u64 .. a_len + 1 {
+        d[i + 1] = max_dist
+        d[width + i + 1] = i
+    }
+    for j in 0u64 .. b_len + 1 {
+        d[(j + 1) * width] = max_dist
+        d[(j + 1) * width + 1] = j
+    }
+    let mut elems: Map[char, u64] = map.new()
+    for i in 1u64 .. a_len + 1 {
+        let mut db: u64 = 0
+        for j in 1u64 .. b_len + 1 {
+            let k: u64 = match map.get(elems, bc[j - 1]) {
+                Some(v) => v,
+                None => 0,
+            }
+            let ins = d[(j + 1) * width + i] + 1
+            let del = d[j * width + i + 1] + 1
+            let trans = d[db * width + k] + (i - k - 1) + 1 + (j - db - 1)
+            let mut sub = d[j * width + i] + 1
+            if ac[i - 1] == bc[j - 1] {
+                db = j
+                sub -= 1
+            }
+            let m1 = if ins < del {
+                ins
+            } else {
+                del
+            }
+            let m2 = if sub < trans {
+                sub
+            } else {
+                trans
+            }
+            d[(j + 1) * width + i + 1] = if m1 < m2 {
+                m1
+            } else {
+                m2
+            }
+        }
+        map.insert(mut elems, ac[i - 1], i)
+    }
+    d[(b_len + 1) * width + a_len + 1]
+}
+
+fn lcg(seed: u64) -> u64 {
+    int.wrapping_add(int.wrapping_mul(seed, 6364136223846793005u64), 1442695040888963407u64)
+}
+
+fn gen_corpus() -> List[String] {
+    let alphabet: List[char] = ['a', 'b', 'c', 'ö', '香', '🚀']
+    let mut corpus: List[
+        String,
+    ] = [
+        "",
+        "a",
+        "b",
+        "ab",
+        "ba",
+        "ca",
+        "ac",
+        "abc",
+        "bca",
+        "cba",
+        "a cat",
+        "an abct",
+        "öঙ香",
+        "香ö",
+        "öঙ",
+        "😀🎉🚀",
+        "🚀😀",
+        "😀🚀🎉",
+    ]
+    let mut seed: u64 = 0x123456789abcdef0
+    for _ in 0u64 .. 30 {
+        seed = lcg(seed)
+        let len = (seed >> 32) % 8
+        let mut s = string.new()
+        for _ in 0u64 .. len {
+            seed = lcg(seed)
+            let idx = (seed >> 32) % list.len(alphabet)
+            string.push_char(mut s, alphabet[idx])
+        }
+        list.push(mut corpus, take s)
+    }
+    corpus
+}
+
+@test
+pub fn damerau_levenshtein_matches_2d_oracle() -> Result[(), String] {
+    let corpus = gen_corpus()
+    let n = list.len(corpus)
+    for i in 0u64 .. n {
+        for j in 0u64 .. n {
+            let a = corpus[i]
+            let b = corpus[j]
+            let fast = strsim.damerau_levenshtein(a, b)
+            let exact = oracle_damerau_levenshtein(a, b)
+            if fast != exact {
+                return Error("Zhao-Sahni damerau_levenshtein disagreed with 2D oracle")
+            }
+        }
+    }
+    Ok(())
+}
+
+// ============================================================================
+// Symmetry, metric ordering, bounds, and triangle inequality properties
+// ============================================================================
+
+@test
+pub fn symmetry_ordering_and_bounds_properties() -> Result[(), String] {
+    let corpus: List[
+        String,
+    ] = [
+        "",
+        "a",
+        "ab",
+        "ba",
+        "ca",
+        "abc",
+        "bca",
+        "kitten",
+        "sitting",
+        "martha",
+        "marhta",
+        "dixon",
+        "dicksonx",
+        "a cat",
+        "an abct",
+        "café",
+        "cafe",
+        "öঙ香",
+        "香ö",
+        "😀🎉🚀",
+        "😀🚀🎉",
+        "apple event",
+        "apple  event",
+    ]
+    let n = list.len(corpus)
+    for i in 0u64 .. n {
+        let x = corpus[i]
+        // Identity of indiscernibles
+        check_u64(strsim.levenshtein(x, x), 0, "lev(x,x)==0")?
+        check_u64(strsim.osa_distance(x, x), 0, "osa(x,x)==0")?
+        check_u64(strsim.damerau_levenshtein(x, x), 0, "dl(x,x)==0")?
+        check_hamming_ok(x, x, 0, "hamming(x,x)==0")?
+        check_f64_eq(strsim.normalized_levenshtein(x, x), 1.0, "norm_lev(x,x)==1")?
+        check_f64_eq(strsim.normalized_damerau_levenshtein(x, x), 1.0, "norm_dl(x,x)==1")?
+        check_f64_eq(strsim.jaro(x, x), 1.0, "jaro(x,x)==1")?
+        check_f64_eq(strsim.jaro_winkler(x, x), 1.0, "jw(x,x)==1")?
+        check_f64_eq(strsim.sorensen_dice(x, x), 1.0, "sd(x,x)==1")?
+
+        for j in i + 1 .. n {
+            let y = corpus[j]
+            let lev_xy = strsim.levenshtein(x, y)
+            let lev_yx = strsim.levenshtein(y, x)
+            let osa_xy = strsim.osa_distance(x, y)
+            let osa_yx = strsim.osa_distance(y, x)
+            let dl_xy = strsim.damerau_levenshtein(x, y)
+            let dl_yx = strsim.damerau_levenshtein(y, x)
+
+            if lev_xy != lev_yx || osa_xy != osa_yx || dl_xy != dl_yx {
+                return Error("edit distance symmetry violated")
+            }
+            if x != y && (lev_xy == 0 || osa_xy == 0 || dl_xy == 0) {
+                return Error("edit distance strict positivity violated")
+            }
+            if !(dl_xy <= osa_xy && osa_xy <= lev_xy) {
+                return Error("expected damerau_levenshtein <= osa_distance <= levenshtein")
+            }
+
+            let nl_xy = strsim.normalized_levenshtein(x, y)
+            let nl_yx = strsim.normalized_levenshtein(y, x)
+            let ndl_xy = strsim.normalized_damerau_levenshtein(x, y)
+            let ndl_yx = strsim.normalized_damerau_levenshtein(y, x)
+            let j_xy = strsim.jaro(x, y)
+            let j_yx = strsim.jaro(y, x)
+            let jw_xy = strsim.jaro_winkler(x, y)
+            let jw_yx = strsim.jaro_winkler(y, x)
+            let sd_xy = strsim.sorensen_dice(x, y)
+            let sd_yx = strsim.sorensen_dice(y, x)
+
+            check_f64_delta(nl_xy, nl_yx, 1e-12, "norm lev symmetry")?
+            check_f64_delta(ndl_xy, ndl_yx, 1e-12, "norm dl symmetry")?
+            check_f64_delta(j_xy, j_yx, 1e-12, "jaro symmetry")?
+            check_f64_delta(jw_xy, jw_yx, 1e-12, "jw symmetry")?
+            check_f64_delta(sd_xy, sd_yx, 1e-12, "sd symmetry")?
+
+            if !float.ge(nl_xy, 0.0) || !float.le(nl_xy, 1.0) {
+                return Error("norm_lev out of [0,1]")
+            }
+            if !float.ge(ndl_xy, 0.0) || !float.le(ndl_xy, 1.0) {
+                return Error("norm_dl out of [0,1]")
+            }
+            if !float.ge(j_xy, 0.0) || !float.le(j_xy, 1.0) {
+                return Error("jaro out of [0,1]")
+            }
+            if !float.ge(jw_xy, 0.0) || !float.le(jw_xy, 1.0) {
+                return Error("jw out of [0,1]")
+            }
+            if !float.ge(sd_xy, 0.0) || !float.le(sd_xy, 1.0) {
+                return Error("sorensen_dice out of [0,1]")
+            }
+            if !float.ge(jw_xy, j_xy) {
+                return Error("jaro_winkler must be >= jaro")
+            }
+        }
+    }
+    Ok(())
+}
+
+@test
+pub fn triangle_inequality_property() -> Result[(), String] {
+    let words: List[
+        String,
+    ] = [
+        "",
+        "a",
+        "ab",
+        "ba",
+        "ca",
+        "abc",
+        "bca",
+        "cab",
+        "acb",
+        "a cat",
+        "an abct",
+        "kitten",
+        "sitting",
+        "café",
+        "cafe",
+        "öঙ香",
+        "香ö",
+        "😀🎉🚀",
+        "😀🚀🎉",
+    ]
+    let n = list.len(words)
+    for i in 0u64 .. n {
+        for j in 0u64 .. n {
+            for k in 0u64 .. n {
+                let x = words[i]
+                let y = words[j]
+                let z = words[k]
+                if strsim.levenshtein(x, z) > strsim.levenshtein(x, y) + strsim.levenshtein(y, z) {
+                    return Error("levenshtein violated triangle inequality")
+                }
+                if strsim.damerau_levenshtein(x, z)
+                    > strsim.damerau_levenshtein(x, y) + strsim.damerau_levenshtein(y, z) {
+                    return Error("damerau_levenshtein violated triangle inequality")
+                }
+            }
+        }
+    }
+    // Verify the classic counterexample where OSA violates triangle inequality while DL obeys it:
+    // osa("ca", "ac") == 1, osa("ac", "abc") == 1, but osa("ca", "abc") == 3 > 1 + 1.
+    check_u64(strsim.osa_distance("ca", "ac"), 1, "osa ca ac")?
+    check_u64(strsim.osa_distance("ac", "abc"), 1, "osa ac abc")?
+    check_u64(strsim.osa_distance("ca", "abc"), 3, "osa violates triangle inequality here")?
+    check_u64(strsim.damerau_levenshtein("ca", "abc"), 2, "dl satisfies triangle inequality here")?
+    Ok(())
+}
+
+// ============================================================================
+// Typo suggestion ranking (`suggest` and `best_match`)
+// ============================================================================
+
+@test
+pub fn suggest_cli_flags_and_compiler_identifiers() -> Result[(), String] {
+    let flags: List[
+        String,
+    ] = ["--verbose", "--version", "--format", "--frozen", "--force", "--output", "--help"]
+    // Transposition typo `--foramt` -> `--format` has Damerau-Levenshtein distance 1!
+    let got = strsim.suggest("--foramt", flags, 2, 3)
+    let want: List[strsim.Suggestion] = [strsim.Suggestion(candidate: "--format", distance: 1)]
+    check_suggestions(got, want, "cli flag transposition suggestion")?
+
+    let best = strsim.best_match("--foramt", flags, 2)
+    match best {
+        Some(s) if s == strsim.Suggestion(candidate: "--format", distance: 1) => {},
+        _ => return Error("best_match failed on --foramt"),
+    }
+
+    // Compiler identifier typo `pritnln` -> `println` (distance 1 transposition).
+    let idents: List[String] = ["print", "println", "printf", "eprintln", "format"]
+    let id_got = strsim.suggest("pritnln", idents, 2, 3)
+    let id_want: List[
+        strsim.Suggestion,
+    ] = [
+        strsim.Suggestion(candidate: "println", distance: 1),
+        strsim.Suggestion(candidate: "eprintln", distance: 2),
+    ]
+    check_suggestions(id_got, id_want, "compiler identifier suggestions")?
+    Ok(())
+}
+
+@test
+pub fn suggest_determinism_tie_breaking_and_dedup() -> Result[(), String] {
+    // All four candidates have distance 1 from "cat": "bat", "hat", "mat", "rat"
+    // plus duplicates and a farther candidate "cart" (distance 1) and "cats" (distance 1).
+    let order_a: List[String] = ["rat", "bat", "mat", "hat", "bat", "cats", "dog", "rat"]
+    let order_b: List[String] = ["dog", "cats", "hat", "mat", "bat", "rat", "cats"]
+    let order_c: List[String] = ["mat", "hat", "rat", "cats", "bat", "dog"]
+
+    let want_all: List[
+        strsim.Suggestion,
+    ] = [
+        strsim.Suggestion(candidate: "bat", distance: 1),
+        strsim.Suggestion(candidate: "cats", distance: 1),
+        strsim.Suggestion(candidate: "hat", distance: 1),
+        strsim.Suggestion(candidate: "mat", distance: 1),
+        strsim.Suggestion(candidate: "rat", distance: 1),
+    ]
+
+    check_suggestions(strsim.suggest("cat", order_a, 1, 10), want_all, "order_a full")?
+    check_suggestions(strsim.suggest("cat", order_b, 1, 10), want_all, "order_b full")?
+    check_suggestions(strsim.suggest("cat", order_c, 1, 10), want_all, "order_c full")?
+
+    // Limit truncates deterministically after sorting and deduplicating.
+    let want_top2: List[
+        strsim.Suggestion,
+    ] = [
+        strsim.Suggestion(candidate: "bat", distance: 1),
+        strsim.Suggestion(candidate: "cats", distance: 1),
+    ]
+    check_suggestions(strsim.suggest("cat", order_a, 1, 2), want_top2, "order_a top2")?
+    check_suggestions(strsim.suggest("cat", order_b, 1, 2), want_top2, "order_b top2")?
+    check_suggestions(strsim.suggest("cat", order_c, 1, 2), want_top2, "order_c top2")?
+
+    // best_match agrees across all input permutations.
+    let want_best = strsim.Suggestion(candidate: "bat", distance: 1)
+    match strsim.best_match("cat", order_a, 1) {
+        Some(s) if s == want_best => {},
+        _ => return Error("best_match order_a mismatch"),
+    }
+    match strsim.best_match("cat", order_b, 1) {
+        Some(s) if s == want_best => {},
+        _ => return Error("best_match order_b mismatch"),
+    }
+    match strsim.best_match("cat", order_c, 1) {
+        Some(s) if s == want_best => {},
+        _ => return Error("best_match order_c mismatch"),
+    }
+    Ok(())
+}
+
+@test
+pub fn suggest_edge_cases_and_unicode() -> Result[(), String] {
+    let cands: List[String] = ["café", "cafe", "cafés", "naïve", "über"]
+    // Limit 0 always yields empty.
+    if !list.is_empty(strsim.suggest("cafe", cands, 5, 0)) {
+        return Error("limit 0 should yield empty")
+    }
+    // Empty candidates yields empty / None.
+    let empty: List[String] = list.new()
+    if !list.is_empty(strsim.suggest("cafe", empty, 5, 5)) {
+        return Error("empty candidates should yield empty")
+    }
+    match strsim.best_match("cafe", empty, 5) {
+        None => {},
+        Some(_) => return Error("empty candidates best_match should be None"),
+    }
+    // max_distance == 0 returns exact match only.
+    let exact = strsim.suggest("café", cands, 0, 5)
+    let want_exact: List[strsim.Suggestion] = [strsim.Suggestion(candidate: "café", distance: 0)]
+    check_suggestions(exact, want_exact, "max_distance 0 exact match")?
+    // Unicode query within distance 1: exact first, then lexicographical ties.
+    let u_got = strsim.suggest("café", cands, 1, 5)
+    let u_want: List[
+        strsim.Suggestion,
+    ] = [
+        strsim.Suggestion(candidate: "café", distance: 0),
+        strsim.Suggestion(candidate: "cafe", distance: 1),
+        strsim.Suggestion(candidate: "cafés", distance: 1),
+    ]
+    check_suggestions(u_got, u_want, "unicode suggestions")?
+    // Out of range returns empty / None.
+    if !list.is_empty(strsim.suggest("zzzzzz", cands, 2, 5)) {
+        return Error("out of range should yield empty")
+    }
+    match strsim.best_match("zzzzzz", cands, 2) {
+        None => {},
+        Some(_) => return Error("out of range best_match should be None"),
+    }
+    Ok(())
+}

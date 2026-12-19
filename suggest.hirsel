@@ -1,0 +1,110 @@
+//! Deterministic typo-suggestion ranking built on unrestricted Damerau-Levenshtein.
+
+fn abs_diff(a: u64, b: u64) -> u64 noalloc {
+    if a >= b {
+        a - b
+    } else {
+        b - a
+    }
+}
+
+fn compare_suggestions(a: Suggestion, b: Suggestion) -> Order noalloc {
+    let d = order.compare(a.distance, b.distance)
+    match d {
+        Equal => order.compare(a.candidate, b.candidate),
+        _ => d,
+    }
+}
+
+/// Returns up to `limit` unique candidates whose unrestricted Damerau-Levenshtein
+/// distance to `query` is at most `max_distance`, ranked deterministically by
+/// ascending `distance` and then ascending lexicographical `candidate`.
+///
+/// Designed for CLI flag, subcommand, and compiler identifier "did you mean ...?"
+/// suggestions. Duplicate strings in `candidates` are deduplicated.
+pub fn suggest(
+    query: String,
+    candidates: List[String],
+    max_distance: u64,
+    limit: u64,
+) -> List[Suggestion] {
+    if limit == 0 || list.is_empty(candidates) {
+        return list.new()
+    }
+    let query_len = string.scalar_count(query)
+    let mut matches: List[Suggestion] = list.new()
+    for i in 0u64 .. list.len(candidates) {
+        let cand = candidates[i]
+        let cand_len = string.scalar_count(cand)
+        if abs_diff(query_len, cand_len) > max_distance {
+            continue
+        }
+        let dist = damerau_levenshtein_with_lens(query, query_len, cand, cand_len)
+        if dist <= max_distance {
+            list.push(mut matches, Suggestion(candidate: string.from(cand), distance: dist))
+        }
+    }
+
+    if list.is_empty(matches) {
+        return matches
+    }
+
+    list.sort_stable(mut matches, compare_suggestions)
+
+    let mut out: List[Suggestion] = list.with_capacity(min2(limit, list.len(matches)))
+    for i in 0u64 .. list.len(matches) {
+        if list.len(out) == limit {
+            break
+        }
+        if !list.is_empty(out) && out[list.len(out) - 1].candidate == matches[i].candidate {
+            continue
+        }
+        list.push(
+            mut out,
+            Suggestion(candidate: string.from(matches[i].candidate), distance: matches[i].distance),
+        )
+    }
+    out
+}
+
+/// Returns the single best suggestion for `query` within `max_distance`, or
+/// `None` if no candidate is within range.
+///
+/// Equivalent to the first element of `suggest(query, candidates, max_distance, 1)`,
+/// breaking ties deterministically by lexicographically smallest `candidate`,
+/// without allocating a sorted list of all candidates.
+pub fn best_match(
+    query: String,
+    candidates: List[String],
+    max_distance: u64,
+) -> Option[Suggestion] {
+    if list.is_empty(candidates) {
+        return None
+    }
+    let query_len = string.scalar_count(query)
+    let mut best: Option[Suggestion] = None
+    let mut cutoff = max_distance
+    for i in 0u64 .. list.len(candidates) {
+        let cand = candidates[i]
+        let cand_len = string.scalar_count(cand)
+        if abs_diff(query_len, cand_len) > cutoff {
+            continue
+        }
+        let dist = damerau_levenshtein_with_lens(query, query_len, cand, cand_len)
+        if dist > cutoff {
+            continue
+        }
+        let replace_best = match best {
+            None => true,
+            Some(cur) => {
+                dist < cur.distance
+                    || (dist == cur.distance && order.compare(cand, cur.candidate) == Less)
+            },
+        }
+        if replace_best {
+            cutoff = dist
+            best = Some(Suggestion(candidate: string.from(cand), distance: dist))
+        }
+    }
+    best
+}
