@@ -61,7 +61,7 @@ fn did_you_mean(flag: String, known: List[String]) -> Option[strsim.Suggestion] 
 ```sh
 hirsel fmt --check .
 hirsel check .
-hirsel test . --rerun
+hirsel test . --all --rerun
 hirsel pack . --frozen -o /tmp/strsim-1.0.0.hpkg
 hirsel audit . --frozen
 ```
