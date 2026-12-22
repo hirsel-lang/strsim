@@ -862,3 +862,255 @@ pub fn suggest_edge_cases_and_unicode() -> Result[(), String] {
     }
     Ok(())
 }
+
+// jellyfish testdata. Its Hamming counts the unmatched tail of the longer string, where
+// this package refuses unequal lengths, and jaro_winkler_longtol.csv tests an adjustment
+// for long strings that this package does not have. wagner_fischer.csv repeats the
+// Levenshtein rows.
+@test
+pub fn jellyfish_reference_values() -> Result[(), String] {
+    let levenshtein: List[
+        (String, String, u64),
+    ] = [
+        ("", "", 0),
+        ("abc", "", 3),
+        ("", "abc", 3),
+        ("bc", "abc", 1),
+        ("kitten", "sitting", 3),
+        ("Saturday", "Sunday", 3),
+    ]
+    for (a, b, want) in levenshtein {
+        check_u64(strsim.levenshtein(a, b), want, "levenshtein \(a) | \(b)")?
+    }
+    let damerau: List[
+        (String, String, u64),
+    ] = [
+        ("", "", 0),
+        ("abc", "", 3),
+        ("bc", "abc", 1),
+        ("fuor", "four", 1),
+        ("abcd", "acb", 2),
+        ("cape sand recycling ", "edith ann graham", 17),
+        ("jellyifhs", "jellyfish", 2),
+        ("ifhs", "fish", 2),
+        ("Hello, world!", "Hello,Â\u{a0}world!", 2),
+    ]
+    for (a, b, want) in damerau {
+        check_u64(strsim.damerau_levenshtein(a, b), want, "damerau \(a) | \(b)")?
+    }
+    let hamming: List[(String, String, u64)] = [("", "", 0), ("abc", "abc", 0), ("acc", "abc", 1)]
+    for (a, b, want) in hamming {
+        check_hamming_ok(a, b, want, "hamming \(a) | \(b)")?
+    }
+    // The files round to three decimals.
+    let jaro: List[
+        (String, String, f64),
+    ] = [
+        ("dixon", "dicksonx", 0.767),
+        ("martha", "marhta", 0.944),
+        ("dwayne", "duane", 0.822),
+        ("0ð00", "0ð00", 1.0),
+        ("Sint-Pietersplein 6, 9000 Gent", "Test 10, 1010 Brussel", 0.518),
+    ]
+    for (a, b, want) in jaro {
+        check_f64_delta(strsim.jaro(a, b), want, 0.000501, "jaro \(a) | \(b)")?
+    }
+    let winkler: List[
+        (String, String, f64),
+    ] = [
+        ("dixon", "dicksonx", 0.813),
+        ("martha", "marhta", 0.961),
+        ("dwayne", "duane", 0.84),
+        ("William", "Williams", 0.975),
+        ("", "foo", 0.0),
+        ("a", "a", 1.0),
+        ("abc", "xyz", 0.0),
+        ("aaaa", "aaaaa", 0.96),
+        ("orangutan-kumquat", "orangutan kumquat", 0.976),
+        ("jaz", "jal", 0.822),
+        ("@", "@@", 0.85),
+        ("0", "0@", 0.85),
+        ("a", "ab", 0.85),
+        ("012345", "0123456", 0.971),
+        ("012abc", "012abcd", 0.971),
+        ("012abc", "013abcd", 0.879),
+        ("a1bc", "a1be", 0.883),
+    ]
+    for (a, b, want) in winkler {
+        check_f64_delta(strsim.jaro_winkler(a, b), want, 0.000501, "winkler \(a) | \(b)")?
+    }
+    Ok(())
+}
+
+// The defining recurrences over a full table: Levenshtein, with OSA's transposition of
+// two adjacent scalars when transpose is set.
+fn oracle_alignment(a: String, b: String, transpose: bool) -> u64 {
+    let left = chars_of(a)
+    let right = chars_of(b)
+    let width = list.len(right) + 1
+    let mut d: List[u64] = list.new()
+    list.fill(mut d, (list.len(left) + 1) * width, 0u64)
+    for i in 0u64 .. list.len(left) + 1 {
+        for j in 0u64 .. width {
+            if i == 0 || j == 0 {
+                d[i * width + j] = i + j
+                continue
+            }
+            let cost: u64 = if left[i - 1] == right[j - 1] {
+                0
+            } else {
+                1
+            }
+            let mut best = d[(i - 1) * width + j - 1] + cost
+            best = std.order.min(best, d[(i - 1) * width + j] + 1)
+            best = std.order.min(best, d[i * width + j - 1] + 1)
+            if transpose
+                && i > 1
+                && j > 1
+                && left[i - 1] == right[j - 2]
+                && left[i - 2] == right[j - 1] {
+                best = std.order.min(best, d[(i - 2) * width + j - 2] + 1)
+            }
+            d[i * width + j] = best
+        }
+    }
+    d[list.len(d) - 1]
+}
+
+// Jaro by definition: each scalar of a, in order, takes the first free equal scalar of b
+// within the window, and half the matched scalars out of order are transpositions.
+fn oracle_jaro(a: String, b: String) -> f64 {
+    let left = chars_of(a)
+    let right = chars_of(b)
+    let n = list.len(left)
+    let m = list.len(right)
+    if n == 0 || m == 0 {
+        return if n == m {
+            1.0
+        } else {
+            0.0
+        }
+    }
+    let window = int.saturating_sub(std.order.max(n, m) / 2, 1)
+    let mut taken: List[bool] = list.new()
+    list.fill(mut taken, m, false)
+    let mut matched_a: List[char] = list.new()
+    for i in 0u64 .. n {
+        for j in 0u64 .. m {
+            let apart = if i > j {
+                i - j
+            } else {
+                j - i
+            }
+            if apart <= window && !taken[j] && left[i] == right[j] {
+                taken[j] = true
+                list.push(mut matched_a, left[i])
+                break
+            }
+        }
+    }
+    let count = list.len(matched_a)
+    if count == 0 {
+        return 0.0
+    }
+    let mut at = 0u64
+    let mut unordered = 0u64
+    for j in 0u64 .. m {
+        if taken[j] {
+            if matched_a[at] != right[j] {
+                unordered += 1
+            }
+            at += 1
+        }
+    }
+    let c: f64 = float.from_int(count)
+    let ordered: f64 = float.from_int(count - unordered / 2)
+    (c / float.from_int(n) + c / float.from_int(m) + ordered / c) / 3.0
+}
+
+fn random_text(mut seed: u64, len: u64, letters: u64) -> String {
+    // Scalars that share leading or trailing UTF-8 bytes, so that trimming shared ends by
+    // bytes would cut one in half.
+    let alphabet: List[char] = ['é', 'è', '\u{a9}', '\u{129}', '香', '\u{9998}', '🚀', '😀', 'a', 'b']
+    let mut out = string.new()
+    for _ in 0u64 .. len {
+        seed = lcg(seed)
+        string.push_char(mut out, alphabet[(seed >> 32) % letters])
+    }
+    take out
+}
+
+@test
+pub fn metrics_match_their_definitions() -> Result[(), String] {
+    let mut seed: u64 = 0x5eed
+    for round in 0u64 .. 3000 {
+        seed = lcg(seed)
+        // Every sixth pair is long enough for each way of matching in jaro.
+        let limit: u64 = if round % 6 == 0 {
+            150
+        } else {
+            9
+        }
+        let letters = 2 + (seed >> 40) % 9
+        let head = random_text(mut seed, (seed >> 32) % 4, letters)
+        seed = lcg(seed)
+        let tail = random_text(mut seed, (seed >> 32) % 4, letters)
+        seed = lcg(seed)
+        let left_len = (seed >> 32) % limit
+        seed = lcg(seed)
+        let right_len = (seed >> 32) % limit
+        let left = random_text(mut seed, left_len, letters)
+        let right = random_text(mut seed, right_len, letters)
+        let a = "\(head)\(left)\(tail)"
+        let b = "\(head)\(right)\(tail)"
+        check_u64(strsim.levenshtein(a, b), oracle_alignment(a, b, false), "lev \(a) | \(b)")?
+        check_u64(strsim.osa_distance(a, b), oracle_alignment(a, b, true), "osa \(a) | \(b)")?
+        let distance = oracle_damerau_levenshtein(a, b)
+        check_u64(strsim.damerau_levenshtein(a, b), distance, "damerau \(a) | \(b)")?
+        check_f64_delta(strsim.jaro(a, b), oracle_jaro(a, b), 1e-12, "jaro \(a) | \(b)")?
+        for cutoff in [distance / 2, int.saturating_sub(distance, 1), distance, distance + 1] {
+            let want: Option[u64] = if distance <= cutoff {
+                Some(distance)
+            } else {
+                None
+            }
+            let candidates: List[String] = [string.from(b)]
+            let found = strsim.suggest(a, candidates, cutoff, 1)
+            let listed = if list.is_empty(found) {
+                None
+            } else {
+                Some(found[0].distance)
+            }
+            let best = match strsim.best_match(a, candidates, cutoff) {
+                Some(found) => Some(found.distance),
+                None => None,
+            }
+            if listed != want || best != want {
+                return Error("cutoff \(cutoff) at distance \(distance): \(a) | \(b)")
+            }
+        }
+    }
+    Ok(())
+}
+
+// Inputs whose answer needs work proportional to their length. Filling a table or
+// rescanning a window for them could not finish within the test timeout.
+@test
+pub fn long_inputs_with_near_answers() -> Result[(), String] {
+    let mut seed: u64 = 7
+    let half: u64 = 150000
+    let head = random_text(mut seed, half, 10)
+    let tail = random_text(mut seed, half, 10)
+    let a = "\(head)xy\(tail)"
+    let b = "\(head)yx\(tail)"
+    check_u64(strsim.levenshtein(a, b), 2, "levenshtein of one swap")?
+    check_u64(strsim.osa_distance(a, b), 1, "osa of one swap")?
+    check_u64(strsim.damerau_levenshtein(a, b), 1, "damerau of one swap")?
+    let n: f64 = float.from_int(2 * half + 2)
+    check_f64_delta(strsim.jaro(a, b), (2.0 + (n - 1.0) / n) / 3.0, 1e-12, "jaro of one swap")?
+    let mut ones = string.new()
+    string.push_repeat(mut ones, "1", 2 * half + 2)
+    check_f64_eq(strsim.jaro(ones, ones), 1.0, "jaro of one repeated scalar")?
+    let far = strsim.suggest(ones, [string.from(a), string.from(ones)], 3, 5)
+    check_suggestions(far, [strsim.Suggestion(candidate: ones, distance: 0)], "suggest far")
+}

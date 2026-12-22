@@ -39,7 +39,7 @@ pub fn suggest(
         if abs_diff(query_len, cand_len) > max_distance {
             continue
         }
-        let dist = damerau_levenshtein_with_lens(query, query_len, cand, cand_len)
+        let dist = damerau_levenshtein_within(query, cand, max_distance)
         if dist <= max_distance {
             list.push(mut matches, Suggestion(candidate: string.from(cand), distance: dist))
         }
@@ -90,7 +90,7 @@ pub fn best_match(
         if abs_diff(query_len, cand_len) > cutoff {
             continue
         }
-        let dist = damerau_levenshtein_with_lens(query, query_len, cand, cand_len)
+        let dist = damerau_levenshtein_within(query, cand, cutoff)
         if dist > cutoff {
             continue
         }

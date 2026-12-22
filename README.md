@@ -19,8 +19,7 @@ fn did_you_mean(flag: String, known: List[String]) -> Option[strsim.Suggestion] 
 ## Edit distances
 
 * `strsim.levenshtein(a, b) -> u64`: minimum single-scalar insertions,
-  deletions, and substitutions using a two-row `O(min(m, n))`-memory DP buffer
-  after stripping any common prefix in `O(1)` space.
+  deletions, and substitutions using a two-row `O(min(m, n))`-memory DP buffer.
 * `strsim.normalized_levenshtein(a, b) -> f64`: normalized similarity in
   `[0.0, 1.0]` (`1.0` for identical or both-empty strings).
 * `strsim.osa_distance(a, b) -> u64`: Optimal String Alignment (restricted
@@ -31,13 +30,16 @@ fn did_you_mean(flag: String, known: List[String]) -> Option[strsim.Suggestion] 
   (satisfies the triangle inequality; e.g. `damerau_levenshtein("ca", "abc") == 2`).
 * `strsim.normalized_damerau_levenshtein(a, b) -> f64`: normalized similarity
   in `[0.0, 1.0]`.
+* The three distances take `O(m * n)` time for the parts left after removing any
+  common prefix and suffix, so long strings with one nearby change stay cheap.
 * `strsim.hamming(a, b) -> Result[u64, strsim.Error]`: zero-allocation scalar
   Hamming distance, returning `Error(DifferentLengthArgs(left, right))` when
   the scalar lengths differ.
 
 ## Similarity metrics
 
-* `strsim.jaro(a, b) -> f64`: Jaro similarity in `[0.0, 1.0]`.
+* `strsim.jaro(a, b) -> f64`: Jaro similarity in `[0.0, 1.0]`, in
+  `O(m + n)` time.
 * `strsim.jaro_winkler(a, b) -> f64`: Jaro-Winkler similarity with standard
   prefix scale `0.1`, max prefix `4`, and threshold `0.7`.
 * `strsim.jaro_winkler_with_prefix_scale(a, b, prefix_scale) -> f64`:

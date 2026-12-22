@@ -21,13 +21,23 @@ jobs:
     uses: hirsel-lang/.github/.github/workflows/package-laws.yml@bf44d0a19ff846c0a2dfbd813923d78e57371560
     with:
       required: |
+        hirsel.ai/strsim@1/laws/damerau_levenshtein_matches_2d_oracle
         hirsel.ai/strsim@1/laws/damerau_levenshtein_strsim_rs_suite
         hirsel.ai/strsim@1/laws/hamming_strsim_rs_suite
         hirsel.ai/strsim@1/laws/jaro_strsim_rs_suite
+        hirsel.ai/strsim@1/laws/jaro_winkler_prefix_scale_behavior
         hirsel.ai/strsim@1/laws/jaro_winkler_strsim_rs_suite
+        hirsel.ai/strsim@1/laws/jellyfish_reference_values
         hirsel.ai/strsim@1/laws/levenshtein_strsim_rs_suite
+        hirsel.ai/strsim@1/laws/long_inputs_with_near_answers
+        hirsel.ai/strsim@1/laws/metrics_match_their_definitions
         hirsel.ai/strsim@1/laws/normalized_damerau_levenshtein_strsim_rs_suite
         hirsel.ai/strsim@1/laws/normalized_levenshtein_strsim_rs_suite
         hirsel.ai/strsim@1/laws/osa_distance_strsim_rs_suite
         hirsel.ai/strsim@1/laws/sorensen_dice_strsim_rs_suite
-      floors: '{".": 16}'
+        hirsel.ai/strsim@1/laws/suggest_cli_flags_and_compiler_identifiers
+        hirsel.ai/strsim@1/laws/suggest_determinism_tie_breaking_and_dedup
+        hirsel.ai/strsim@1/laws/suggest_edge_cases_and_unicode
+        hirsel.ai/strsim@1/laws/symmetry_ordering_and_bounds_properties
+        hirsel.ai/strsim@1/laws/triangle_inequality_property
+      floors: '{".": 19}'
