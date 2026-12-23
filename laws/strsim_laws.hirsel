@@ -69,10 +69,6 @@ fn check_suggestions(
     Ok(())
 }
 
-// ============================================================================
-// Hamming distance (ported from rapidfuzz/strsim-rs + Unicode edge cases)
-// ============================================================================
-
 @test
 pub fn hamming_strsim_rs_suite() -> Result[(), String] {
     check_hamming_ok("", "", 0, "hamming empty")?
@@ -88,10 +84,6 @@ pub fn hamming_strsim_rs_suite() -> Result[(), String] {
     check_hamming_ok("café", "cafe", 1, "hamming accented scalar")?
     Ok(())
 }
-
-// ============================================================================
-// Levenshtein & Normalized Levenshtein (ported from rapidfuzz/strsim-rs)
-// ============================================================================
 
 @test
 pub fn levenshtein_strsim_rs_suite() -> Result[(), String] {
@@ -140,10 +132,6 @@ pub fn normalized_levenshtein_strsim_rs_suite() -> Result[(), String] {
     Ok(())
 }
 
-// ============================================================================
-// OSA distance (ported from rapidfuzz/strsim-rs)
-// ============================================================================
-
 @test
 pub fn osa_distance_strsim_rs_suite() -> Result[(), String] {
     check_u64(strsim.osa_distance("", ""), 0, "osa empty")?
@@ -175,10 +163,6 @@ pub fn osa_distance_strsim_rs_suite() -> Result[(), String] {
     check_u64(strsim.osa_distance("😀🎉🚀", "😀🚀🎉"), 1, "osa emoji transposition")?
     Ok(())
 }
-
-// ============================================================================
-// True Damerau-Levenshtein & Normalized (ported from rapidfuzz/strsim-rs)
-// ============================================================================
 
 @test
 pub fn damerau_levenshtein_strsim_rs_suite() -> Result[(), String] {
@@ -240,10 +224,6 @@ pub fn normalized_damerau_levenshtein_strsim_rs_suite() -> Result[(), String] {
     )?
     Ok(())
 }
-
-// ============================================================================
-// Jaro & Jaro-Winkler (ported from rapidfuzz/strsim-rs + custom prefix scale)
-// ============================================================================
 
 @test
 pub fn jaro_strsim_rs_suite() -> Result[(), String] {
@@ -364,10 +344,6 @@ pub fn jaro_winkler_prefix_scale_behavior() -> Result[(), String] {
     Ok(())
 }
 
-// ============================================================================
-// Sørensen-Dice (ported from rapidfuzz/strsim-rs)
-// ============================================================================
-
 @test
 pub fn sorensen_dice_strsim_rs_suite() -> Result[(), String] {
     check_f64_eq(strsim.sorensen_dice("a", "a"), 1.0, "sd a a")?
@@ -446,10 +422,6 @@ pub fn sorensen_dice_strsim_rs_suite() -> Result[(), String] {
     Ok(())
 }
 
-// ============================================================================
-// Reference 2D Lowrance-Wagner oracle vs linear-space Zhao & Sahni DL
-// ============================================================================
-
 fn chars_of(s: String) -> List[char] {
     let mut out: List[char] = list.new()
     let mut at: u64 = 0
@@ -460,6 +432,7 @@ fn chars_of(s: String) -> List[char] {
     out
 }
 
+// Oracle: the Lowrance-Wagner table, for the package's linear-space Zhao-Sahni distance.
 fn oracle_damerau_levenshtein(a: String, b: String) -> u64 {
     let ac = chars_of(a)
     let bc = chars_of(b)
@@ -581,10 +554,6 @@ pub fn damerau_levenshtein_matches_2d_oracle() -> Result[(), String] {
     }
     Ok(())
 }
-
-// ============================================================================
-// Symmetry, metric ordering, bounds, and triangle inequality properties
-// ============================================================================
 
 @test
 pub fn symmetry_ordering_and_bounds_properties() -> Result[(), String] {
@@ -738,10 +707,6 @@ pub fn triangle_inequality_property() -> Result[(), String] {
     check_u64(strsim.damerau_levenshtein("ca", "abc"), 2, "dl satisfies triangle inequality here")?
     Ok(())
 }
-
-// ============================================================================
-// Typo suggestion ranking (`suggest` and `best_match`)
-// ============================================================================
 
 @test
 pub fn suggest_cli_flags_and_compiler_identifiers() -> Result[(), String] {
