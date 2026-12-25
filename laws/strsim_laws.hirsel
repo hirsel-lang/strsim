@@ -1079,3 +1079,56 @@ pub fn long_inputs_with_near_answers() -> Result[(), String] {
     let far = strsim.suggest(ones, [string.from(a), string.from(ones)], 3, 5)
     check_suggestions(far, [strsim.Suggestion(candidate: ones, distance: 0)], "suggest far")
 }
+
+fn check_cutoffs(a: String, b: String) -> Result[(), String] {
+    let full = strsim.damerau_levenshtein(a, b)
+    let cutoffs: List[u64] = [0, 1, 2, 3, 5, 10, 0xffffffffffffffff]
+    for k in cutoffs {
+        let expected = if full <= k {
+            full
+        } else {
+            k + 1
+        }
+        let got = strsim.damerau_levenshtein_within(a, b, k)
+        if got != expected {
+            return Error("distance \(a) / \(b) cutoff \(k) got \(got) expected \(expected)")
+        }
+    }
+    Ok(())
+}
+
+@test
+pub fn banded_distance_matches_full() -> Result[(), String] {
+    let mut corpus: List[String] = [""]
+    let alphabet: List[char] = ['a', 'b', '香']
+    let mut start = 0u64
+    for _ in 0u64 .. 4 {
+        let end = list.len(corpus)
+        for i in start .. end {
+            for c in alphabet {
+                let mut s = string.from(corpus[i])
+                string.push_char(mut s, c)
+                list.push(mut corpus, take s)
+            }
+        }
+        start = end
+    }
+    for a in corpus {
+        for b in corpus {
+            check_cutoffs(a, b)?
+        }
+    }
+    let mut middle = string.new()
+    for i in 0u64 .. 256 {
+        string.push_char(mut middle, alphabet[i % 3])
+        if i == 31 || i == 127 || i == 255 {
+            let a = "香😀\(middle)ab"
+            let b = "😀香\(middle)ba"
+            let c = "😀aa香\(middle)baa"
+            check_cutoffs(a, b)?
+            check_cutoffs(a, c)?
+            check_cutoffs(c, a)?
+        }
+    }
+    Ok(())
+}

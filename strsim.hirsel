@@ -225,7 +225,7 @@ fn osa_three_row(long: String, short: String, short_len: u64) -> u64 {
 }
 
 // A table from scalars to nonzero slots, 0 when absent.
-fn slot_get(ascii: Inline[u64, 256], extra: Map[char, u64], c: char) -> u64 noalloc {
+fn slot_get(ascii: View[Inline[u64, 256]], extra: Map[char, u64], c: char) -> u64 noalloc {
     let code = char.to_u32(c)
     if code <= 255 {
         let idx: u64 = int.widen(code)
@@ -262,21 +262,23 @@ pub fn damerau_levenshtein(a: String, b: String) -> u64 {
 
 const UNLIMITED: u64 = 0xffffffffffffffff
 
-/// The distance when it is at most `cutoff`, and otherwise some value above `cutoff`.
-fn damerau_levenshtein_within(full_a: String, full_b: String, cutoff: u64) -> u64 {
+/// The distance capped at cutoff + 1, with UNLIMITED selecting the full matrix.
+pkg fn damerau_levenshtein_within(full_a: String, full_b: String, cutoff: u64) -> u64 {
     let (start, end_a, end_b) = differing_range(full_a, full_b)
     let a = string.slice(full_a, start, end_a)
     let b = string.slice(full_b, start, end_b)
     let len1 = string.scalar_count(a)
     let len2 = string.scalar_count(b)
-    if len1 == 0 {
-        return len2
+    let longest = max2(len1, len2)
+    let band = min2(longest, cutoff)
+    let max_val = band + 1
+    if longest - min2(len1, len2) > band {
+        return max_val
     }
-    if len2 == 0 {
-        return len1
+    if len1 == 0 || len2 == 0 {
+        return longest
     }
     let b_chars = collect_chars(b)
-    let max_val = max2(len1, len2) + 1
     let size = len2 + 2
 
     let mut ascii_rows: Inline[u64, 256] = [0; 256]
@@ -289,7 +291,7 @@ fn damerau_levenshtein_within(full_a: String, full_b: String, cutoff: u64) -> u6
     let mut r: List[u64] = list.with_capacity(size)
     list.push(mut r, max_val)
     for j in 0u64 .. len2 + 1 {
-        list.push(mut r, j)
+        list.push(mut r, min2(j, max_val))
     }
 
     let mut at_a: u64 = 0
@@ -300,11 +302,20 @@ fn damerau_levenshtein_within(full_a: String, full_b: String, cutoff: u64) -> u6
         // Row and column indices are stored shifted by +1 (0 = unseen) so all
         // distance differences remain strictly positive unsigned u64 values.
         let mut last_col_plus1: u64 = 0
-        let mut last_i2l1 = r[1]
-        r[1] = i
+        let first = max2(1, int.saturating_sub(i, band))
+        let last = min2(len2, i + band)
+        // Save D[i-2, first-1] before overwriting the left guard. A transpose
+        // starting farther left already costs more than the band permits.
+        let mut last_i2l1 = r[first]
+        r[first] = if first == 1 {
+            min2(i, max_val)
+        } else {
+            max_val
+        }
+        let mut best = r[first]
         let mut t = max_val
 
-        for j0 in 0u64 .. len2 {
+        for j0 in first - 1 .. last {
             let j = j0 + 1
             let ch2 = b_chars[j0]
             let cost: u64 = if ch1 == ch2 {
@@ -322,7 +333,7 @@ fn damerau_levenshtein_within(full_a: String, full_b: String, cutoff: u64) -> u6
                 fr[j + 1] = r1[j - 1]
                 t = last_i2l1
             } else {
-                let k_plus1 = slot_get(ascii_rows, extra_rows, ch2)
+                let k_plus1 = slot_get(view ascii_rows, extra_rows, ch2)
                 let j_diff = (j + 1) - last_col_plus1
                 let i_diff = (i + 1) - k_plus1
                 if j_diff == 1 {
@@ -336,12 +347,13 @@ fn damerau_levenshtein_within(full_a: String, full_b: String, cutoff: u64) -> u6
 
             last_i2l1 = r[j + 1]
             r[j + 1] = temp
+            best = min2(best, temp)
         }
-
-        // The smallest entry of a row never decreases from one row to the next, and an
-        // entry further than cutoff from the diagonal is above cutoff.
-        if cutoff < max_val && row_exceeds(r, i, len2, cutoff) {
-            return cutoff + 1
+        if best > band {
+            return max_val
+        }
+        if last < len2 {
+            r[last + 2] = max_val
         }
 
         slot_set(mut ascii_rows, mut extra_rows, ch1, i + 1)
@@ -349,16 +361,7 @@ fn damerau_levenshtein_within(full_a: String, full_b: String, cutoff: u64) -> u6
         i += 1
     }
 
-    r[len2 + 1]
-}
-
-fn row_exceeds(row: List[u64], i: u64, columns: u64, cutoff: u64) -> bool noalloc {
-    for j in int.saturating_sub(i, cutoff) .. min2(columns, i + cutoff) + 1 {
-        if row[j + 1] <= cutoff {
-            return false
-        }
-    }
-    true
+    min2(r[len2 + 1], max_val)
 }
 
 /// Calculates a normalized unrestricted Damerau-Levenshtein similarity score
@@ -455,13 +458,13 @@ fn match_by_position(
     list.fill(mut following, b_len, 0u64)
     for back in 0u64 .. b_len {
         let j = b_len - 1 - back
-        following[j] = slot_get(ascii_first, extra_first, b_chars[j])
+        following[j] = slot_get(view ascii_first, extra_first, b_chars[j])
         slot_set(mut ascii_first, mut extra_first, b_chars[j], j + 1)
     }
 
     let mut matches: u64 = 0
     for i in 0u64 .. list.len(a_chars) {
-        let first = slot_get(ascii_first, extra_first, a_chars[i])
+        let first = slot_get(view ascii_first, extra_first, a_chars[i])
         if first == 0 {
             continue
         }
