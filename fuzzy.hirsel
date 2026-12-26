@@ -1,0 +1,226 @@
+/// A reusable subsequence query. Case-insensitive matching uses simple lowercase mappings.
+pub opaque type FuzzyPattern {
+    chars: List[char],
+    ignore_case: bool,
+    ascii: bool,
+}
+
+/// Positions are ascending UTF-8 byte offsets into the original candidate.
+pub type FuzzyMatch: key {
+    score: i64,
+    positions: List[u64],
+}
+
+fn folded(c: char, ignore_case: bool) -> char {
+    if !ignore_case {
+        return c
+    }
+    if char.to_u32(c) < 128 {
+        return char.to_ascii_lower(c)
+    }
+    if !char.is_uppercase(c) {
+        return c
+    }
+    let mut lower = string.new()
+    string.push_char_lower(mut lower, c)
+    let (first, _) = option.unwrap(string.next_scalar(lower, 0))
+    first
+}
+
+pub fn fuzzy_pattern(query: String, ignore_case: bool) -> FuzzyPattern {
+    let mut chars: List[char] = list.with_capacity(string.byte_len(query))
+    let mut ascii = true
+    let mut at = 0u64
+    while let Some((c, next)) = string.next_scalar(query, at) {
+        let q = folded(c, ignore_case)
+        ascii = ascii && char.to_u32(q) < 128
+        list.push(mut chars, q)
+        at = next
+    }
+    FuzzyPattern(chars: take chars, ignore_case, ascii)
+}
+
+pub fn subsequence(p: FuzzyPattern, text: String) -> bool {
+    let mut at = 0u64
+    if p.ascii && !p.ignore_case {
+        let data = string.as_bytes(text)
+        for c in p.chars {
+            let Some(
+                i,
+            ) = list.find_byte(data, at, list.len(data), int.narrow(char.to_u32(c))) else {
+                return false
+            }
+            at = i + 1
+        }
+        return true
+    }
+    for q in p.chars {
+        loop {
+            let Some((c, next)) = string.next_scalar(text, at) else {
+                return false
+            }
+            at = next
+            if folded(c, p.ignore_case) == q {
+                break
+            }
+        }
+    }
+    true
+}
+
+type Class: key = Space | Delimiter | Punctuation | Lower | Upper | Letter | Digit
+
+fn classify(c: char) -> Class {
+    if c >= 'a' && c <= 'z' {
+        return Lower
+    }
+    if c >= 'A' && c <= 'Z' {
+        return Upper
+    }
+    if char.is_ascii_digit(c) {
+        return Digit
+    }
+    if c == '/' || c == ',' || c == ':' || c == ';' || c == '|' {
+        return Delimiter
+    }
+    if char.is_whitespace(c) {
+        return Space
+    }
+    if char.to_u32(c) >= 128 {
+        if char.is_lowercase(c) {
+            return Lower
+        }
+        if char.is_uppercase(c) {
+            return Upper
+        }
+        if char.is_numeric(c) {
+            return Digit
+        }
+        if char.is_alphabetic(c) {
+            return Letter
+        }
+    }
+    Punctuation
+}
+
+fn boundary(prev: Class, current: Class) -> i64 {
+    if current == Space {
+        return 10
+    }
+    if current == Punctuation {
+        return 8
+    }
+    if prev == Space {
+        return 10
+    }
+    if prev == Delimiter {
+        return 9
+    }
+    if prev == Punctuation || current == Delimiter {
+        return 8
+    }
+    if (prev == Lower && current == Upper) || (prev != Digit && current == Digit) {
+        return 7
+    }
+    0
+}
+
+type Cell: plain {
+    score: i64,
+    run: i64,
+    link: u64,
+}
+
+type Link: plain {
+    at: u64,
+    prev: u64,
+}
+
+// One fzf-v2 column. Right-to-left updates keep the previous diagonal live.
+// A negative run marks a gap. Otherwise run holds the first character's bonus.
+fn align(p: FuzzyPattern, text: String, trace: bool) -> Option[FuzzyMatch] {
+    let n = list.len(p.chars)
+    if n == 0 {
+        return Some(FuzzyMatch(score: 0, positions: []))
+    }
+    if !subsequence(p, text) {
+        return None
+    }
+    let mut cells: List[Cell] = list.with_capacity(n)
+    let mut links: List[Link] = []
+    let empty = Cell(score: 0, run: -1, link: 0)
+    list.fill(mut cells, n, empty)
+    let mut best = empty
+    let mut reached = 0u64
+    let mut prev = Space
+    let mut at = 0u64
+    while let Some((c, next)) = string.next_scalar(text, at) {
+        let current = classify(c)
+        let bonus = boundary(prev, current)
+        let want = folded(c, p.ignore_case)
+        let mut j = order.min(reached + 1, n)
+        while j > 0 {
+            j -= 1
+            let last = cells[j]
+            let penalty = if last.run < 0 {
+                1i64
+            } else {
+                3i64
+            }
+            let gap = order.max(0i64, last.score - penalty)
+            if p.chars[j] == want {
+                let diag = if j == 0 {
+                    empty
+                } else {
+                    cells[j - 1]
+                }
+                let mut run = bonus
+                let mut extra = bonus
+                if j == 0 {
+                    extra = 2 * bonus
+                } else if diag.run >= 0 && !(bonus >= 8 && bonus > diag.run) {
+                    run = diag.run
+                    extra = order.max(4i64, order.max(bonus, run))
+                }
+                let score = diag.score + 16 + extra
+                if j == 0 || score >= gap {
+                    if trace {
+                        list.push(mut links, Link(at, prev: diag.link))
+                    }
+                    let matched = Cell(score, run, link: list.len(links))
+                    cells[j] = matched
+                    if j == reached {
+                        reached += 1
+                    }
+                    if j + 1 == n && score > best.score {
+                        best = matched
+                    }
+                    continue
+                }
+            }
+            cells[j] = Cell(score: gap, run: -1, link: last.link)
+        }
+        prev = current
+        at = next
+    }
+    let mut positions: List[u64] = []
+    let mut link = best.link
+    while link != 0 {
+        let step = links[link - 1]
+        list.push(mut positions, step.at)
+        link = step.prev
+    }
+    list.reverse(mut positions)
+    Some(FuzzyMatch(score: best.score, positions: take positions))
+}
+
+pub fn fuzzy_score(p: FuzzyPattern, text: String) -> Option[i64] {
+    let Some(found) = align(p, text, false) else {
+        return None
+    }
+    Some(found.score)
+}
+
+pub fn fuzzy_match(p: FuzzyPattern, text: String) -> Option[FuzzyMatch] {
+    align(p, text, true)
+}

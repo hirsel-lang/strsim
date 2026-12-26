@@ -1132,3 +1132,68 @@ pub fn banded_distance_matches_full() -> Result[(), String] {
     }
     Ok(())
 }
+
+@test
+fn fuzzy_scores_and_optimal_byte_positions() {
+    let cases: List[
+        (String, String, i64, List[u64]),
+    ] = [
+        ("oBZ", "fooBarbaz1", 49i64, [2u64, 3u64, 8u64]),
+        ("fbb", "foo bar baz", 78i64, [0u64, 4u64, 8u64]),
+        ("fbb", "fooBarBaz", 74i64, [0u64, 3u64, 6u64]),
+        ("foob", "fooBar Baz", 114i64, [0u64, 1u64, 2u64, 3u64]),
+        ("o-ba", "foo-bar", 88i64, [2u64, 3u64, 4u64, 5u64]),
+        ("ab", "ax ab", 62i64, [3u64, 4u64]),
+        ("éa", "Éa", 62i64, [0u64, 2u64]),
+        ("f", "xé/F", 34i64, [4u64]),
+    ]
+    for (q, text, score, positions) in cases {
+        let p = strsim.fuzzy_pattern(q, true)
+        let found = option.unwrap(strsim.fuzzy_match(p, text))
+        assert(found.score == score)
+        assert(found.positions == positions)
+        assert(strsim.fuzzy_score(p, text) == Some(score))
+    }
+}
+
+@test
+fn fuzzy_subsequence_and_trace_agree_on_all_short_candidates() {
+    for query in ["", "a", "b", "ab", "aa", "aab", "bA", "α", "😃b"] {
+        for ignore in [false, true] {
+            let p = strsim.fuzzy_pattern(query, ignore)
+            for x in ["", "a", "b", "A", "😃", "α"] {
+                for y in ["", "a", "b", "Ab", "BA", "α"] {
+                    let text = "\(x)/\(y)"
+                    let matched = strsim.fuzzy_match(p, text)
+                    let mut at = 0u64
+                    let mut cursor = 0u64
+                    while let Some((c, next)) = string.next_scalar(text, at) {
+                        if let Some((q, end)) = string.next_scalar(query, cursor) {
+                            if c == q
+                                || (ignore && char.to_ascii_lower(c) == char.to_ascii_lower(q)) {
+                                cursor = end
+                            }
+                        }
+                        at = next
+                    }
+                    assert(strsim.subsequence(p, text) == (cursor == string.byte_len(query)))
+                    assert(option.is_some(matched) == (cursor == string.byte_len(query)))
+                    if let Some(found) = matched {
+                        let mut selected = string.new()
+                        let mut lower = 0u64
+                        for pos in found.positions {
+                            assert(pos >= lower)
+                            let (c, end) = option.unwrap(string.next_scalar(text, pos))
+                            string.push_char(mut selected, c)
+                            lower = end
+                        }
+                        assert(
+                            selected == query || (ignore && string.eq_ignore_case(selected, query)),
+                        )
+                        assert(strsim.fuzzy_score(p, text) == Some(found.score))
+                    }
+                }
+            }
+        }
+    }
+}

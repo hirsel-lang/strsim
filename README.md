@@ -16,6 +16,20 @@ fn did_you_mean(flag: String, known: List[String]) -> Option[strsim.Suggestion] 
 }
 ```
 
+## Fuzzy subsequences
+
+Compile a query once with `strsim.fuzzy_pattern(query, ignore_case)`. Pass
+the pattern and each candidate to `strsim.subsequence` for membership,
+`strsim.fuzzy_score` for an optional score, or `strsim.fuzzy_match` to also
+get the selected UTF-8 byte offsets in ascending order. Case-insensitive
+matching compares one lowercase scalar per character.
+
+The scorer follows the [fzf v2 default scheme](https://github.com/junegunn/fzf/blob/v0.60.3/src/algo/algo.go).
+It rewards consecutive matches and word boundaries and charges more for
+opening a gap than extending one. A linear subsequence scan rejects misses.
+Scoring uses one column of memory proportional to the query length. Asking
+for positions also stores links for winning character matches.
+
 ## Edit distances
 
 * `strsim.levenshtein(a, b) -> u64`: minimum single-scalar insertions,
