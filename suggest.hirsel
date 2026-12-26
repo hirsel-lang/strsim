@@ -8,12 +8,9 @@ fn abs_diff(a: u64, b: u64) -> u64 noalloc {
     }
 }
 
-fn compare_suggestions(a: Suggestion, b: Suggestion) -> Order noalloc {
-    let d = order.compare(a.distance, b.distance)
-    match d {
-        Equal => order.compare(a.candidate, b.candidate),
-        _ => d,
-    }
+type MatchIdx: plain {
+    idx: u64,
+    distance: u64,
 }
 
 /// Returns up to `limit` unique candidates whose unrestricted Damerau-Levenshtein
@@ -28,41 +25,84 @@ pub fn suggest(
     max_distance: u64,
     limit: u64,
 ) -> List[Suggestion] {
-    if limit == 0 || list.is_empty(candidates) {
+    let n = list.len(candidates)
+    if limit == 0 || n == 0 {
         return list.new()
     }
+    if max_distance == 0 {
+        let q_bytes = string.byte_len(query)
+        for i in 0u64 .. n {
+            let cand = candidates[i]
+            if string.byte_len(cand) == q_bytes && cand == query {
+                return [Suggestion(candidate: string.from(cand), distance: 0)]
+            }
+        }
+        return list.new()
+    }
+    if limit == 1 {
+        return match best_match(query, candidates, max_distance) {
+            Some(found) => [take found],
+            None => list.new(),
+        }
+    }
+    let q_bytes = string.byte_len(query)
     let query_len = string.scalar_count(query)
-    let mut matches: List[Suggestion] = list.new()
-    for i in 0u64 .. list.len(candidates) {
+    let min_bytes = int.saturating_sub(query_len, max_distance)
+    let max_bytes = int.saturating_mul(int.saturating_add(query_len, max_distance), 4)
+    let mut matches: List[MatchIdx] = list.new()
+    for i in 0u64 .. n {
         let cand = candidates[i]
+        let c_bytes = string.byte_len(cand)
+        if c_bytes < min_bytes || c_bytes > max_bytes {
+            continue
+        }
+        if c_bytes == q_bytes && cand == query {
+            list.push(mut matches, MatchIdx(idx: i, distance: 0))
+            continue
+        }
         let cand_len = string.scalar_count(cand)
         if abs_diff(query_len, cand_len) > max_distance {
             continue
         }
         let dist = damerau_levenshtein_within(query, cand, max_distance)
         if dist <= max_distance {
-            list.push(mut matches, Suggestion(candidate: string.from(cand), distance: dist))
+            list.push(mut matches, MatchIdx(idx: i, distance: dist))
         }
     }
 
-    if list.is_empty(matches) {
-        return matches
+    let m = list.len(matches)
+    if m == 0 {
+        return list.new()
+    }
+    if m == 1 {
+        let only = matches[0]
+        return [Suggestion(candidate: string.from(candidates[only.idx]), distance: only.distance)]
     }
 
-    list.sort_stable(mut matches, compare_suggestions)
+    list.sort_stable(
+        mut matches,
+        fn(a: MatchIdx, b: MatchIdx) -> Order {
+            let d = order.compare(a.distance, b.distance)
+            match d {
+                Equal => order.compare(candidates[a.idx], candidates[b.idx]),
+                _ => d,
+            }
+        },
+    )
 
-    let mut out: List[Suggestion] = list.with_capacity(min2(limit, list.len(matches)))
-    for i in 0u64 .. list.len(matches) {
+    let mut out: List[Suggestion] = list.with_capacity(min2(limit, m))
+    let mut prev_idx: u64 = 0
+    for i in 0u64 .. m {
         if list.len(out) == limit {
             break
         }
-        if !list.is_empty(out) && out[list.len(out) - 1].candidate == matches[i].candidate {
+        let entry = matches[i]
+        let cand = candidates[entry.idx]
+        if !list.is_empty(out) && candidates[prev_idx] == cand {
             continue
         }
-        list.push(
-            mut out,
-            Suggestion(candidate: string.from(matches[i].candidate), distance: matches[i].distance),
-        )
+        prev_idx = entry.idx
+        list.push(mut out, Suggestion(candidate: string.from(cand), distance: entry.distance))
     }
     out
 }
@@ -78,14 +118,36 @@ pub fn best_match(
     candidates: List[String],
     max_distance: u64,
 ) -> Option[Suggestion] {
-    if list.is_empty(candidates) {
+    let n = list.len(candidates)
+    if n == 0 {
+        return None
+    }
+    let q_bytes = string.byte_len(query)
+    if max_distance == 0 {
+        for i in 0u64 .. n {
+            let cand = candidates[i]
+            if string.byte_len(cand) == q_bytes && cand == query {
+                return Some(Suggestion(candidate: string.from(cand), distance: 0))
+            }
+        }
         return None
     }
     let query_len = string.scalar_count(query)
-    let mut best: Option[Suggestion] = None
+    let mut has_best = false
+    let mut best_idx: u64 = 0
+    let mut best_dist: u64 = 0
     let mut cutoff = max_distance
-    for i in 0u64 .. list.len(candidates) {
+    let mut min_bytes = int.saturating_sub(query_len, cutoff)
+    let mut max_bytes = int.saturating_mul(int.saturating_add(query_len, cutoff), 4)
+    for i in 0u64 .. n {
         let cand = candidates[i]
+        let c_bytes = string.byte_len(cand)
+        if c_bytes < min_bytes || c_bytes > max_bytes {
+            continue
+        }
+        if c_bytes == q_bytes && cand == query {
+            return Some(Suggestion(candidate: string.from(cand), distance: 0))
+        }
         let cand_len = string.scalar_count(cand)
         if abs_diff(query_len, cand_len) > cutoff {
             continue
@@ -94,17 +156,22 @@ pub fn best_match(
         if dist > cutoff {
             continue
         }
-        let replace_best = match best {
-            None => true,
-            Some(cur) => {
-                dist < cur.distance
-                    || (dist == cur.distance && order.compare(cand, cur.candidate) == Less)
-            },
-        }
-        if replace_best {
-            cutoff = dist
-            best = Some(Suggestion(candidate: string.from(cand), distance: dist))
+        if !has_best
+            || dist < best_dist
+            || (dist == best_dist && order.compare(cand, candidates[best_idx]) == Less) {
+            has_best = true
+            best_idx = i
+            best_dist = dist
+            if dist < cutoff {
+                cutoff = dist
+                min_bytes = int.saturating_sub(query_len, cutoff)
+                max_bytes = int.saturating_mul(int.saturating_add(query_len, cutoff), 4)
+            }
         }
     }
-    best
+    if has_best {
+        Some(Suggestion(candidate: string.from(candidates[best_idx]), distance: best_dist))
+    } else {
+        None
+    }
 }
