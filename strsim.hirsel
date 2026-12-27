@@ -1868,7 +1868,9 @@ fn levenshtein_unicode_myers(long: String, short: String, short_len: u64) -> u64
         let id = match map.get(ids, short_chars[j]) {
             Some(id) => id,
             None => {
-                if unique == 127 { return levenshtein_two_row_plain(long, short, short_len) }
+                if unique == 127 {
+                    return levenshtein_two_row_plain(long, short, short_len)
+                }
                 let id = unique
                 unique += 1
                 map.insert(mut ids, short_chars[j], id)
@@ -1880,7 +1882,13 @@ fn levenshtein_unicode_myers(long: String, short: String, short_len: u64) -> u64
     let mut long_bytes: Bytes = list.with_capacity(string.scalar_count(long))
     let mut at: u64 = 0
     while let Some((ch, next)) = string.next_scalar(long, at) {
-        list.push(mut long_bytes, match map.get(ids, ch) { Some(id) => id, None => 127 })
+        list.push(
+            mut long_bytes,
+            match map.get(ids, ch) {
+                Some(id) => id,
+                None => 127
+            },
+        )
         at = next
     }
     if short_len <= 64 {

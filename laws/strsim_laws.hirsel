@@ -1214,6 +1214,8 @@ pub fn unicode_levenshtein_myers_boundaries() -> Result[(), String] {
             cases += 2
         }
     }
-    if cases != 2400 { return Error("boundary case count") }
+    if cases != 2400 {
+        return Error("boundary case count")
+    }
     Ok(())
 }
