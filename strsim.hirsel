@@ -1457,7 +1457,7 @@ pub fn jaro_winkler_with_prefix_scale(a: String, b: String, prefix_scale: f64) -
                 at_a = na2
                 at_b = nb2
             },
-            _ => break,
+            (None | Some(..), None | Some(..)) => break,
         }
     }
     sim + scale * float.from_int(prefix_len) * (1.0 - sim)

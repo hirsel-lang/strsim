@@ -34,7 +34,7 @@ fn check_f64_eq(got: f64, want: f64, msg: String) -> Result[(), String] {
 fn check_hamming_ok(a: String, b: String, want: u64, msg: String) -> Result[(), String] {
     match strsim.hamming(a, b) {
         Ok(got) if got == want => Ok(()),
-        _ => Error(string.from(msg)),
+        Ok(..) | Error(..) => Error(string.from(msg)),
     }
 }
 
@@ -49,7 +49,7 @@ fn check_hamming_err(
         Error(DifferentLengthArgs(left, right)) if left == want_left && right == want_right => {
             Ok(())
         },
-        _ => Error(string.from(msg)),
+        Ok(..) | Error(strsim.DifferentLengthArgs(..)) => Error(string.from(msg)),
     }
 }
 
@@ -721,7 +721,7 @@ pub fn suggest_cli_flags_and_compiler_identifiers() -> Result[(), String] {
     let best = strsim.best_match("--foramt", flags, 2)
     match best {
         Some(s) if s == strsim.Suggestion(candidate: "--format", distance: 1) => {},
-        _ => return Error("best_match failed on --foramt"),
+        None | Some(..) => return Error("best_match failed on --foramt"),
     }
 
     // Compiler identifier typo `pritnln` -> `println` (distance 1 transposition).
@@ -774,15 +774,15 @@ pub fn suggest_determinism_tie_breaking_and_dedup() -> Result[(), String] {
     let want_best = strsim.Suggestion(candidate: "bat", distance: 1)
     match strsim.best_match("cat", order_a, 1) {
         Some(s) if s == want_best => {},
-        _ => return Error("best_match order_a mismatch"),
+        None | Some(..) => return Error("best_match order_a mismatch"),
     }
     match strsim.best_match("cat", order_b, 1) {
         Some(s) if s == want_best => {},
-        _ => return Error("best_match order_b mismatch"),
+        None | Some(..) => return Error("best_match order_b mismatch"),
     }
     match strsim.best_match("cat", order_c, 1) {
         Some(s) if s == want_best => {},
-        _ => return Error("best_match order_c mismatch"),
+        None | Some(..) => return Error("best_match order_c mismatch"),
     }
     Ok(())
 }

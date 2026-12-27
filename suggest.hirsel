@@ -85,7 +85,7 @@ pub fn suggest(
             let d = order.compare(a.distance, b.distance)
             match d {
                 Equal => order.compare(candidates[a.idx], candidates[b.idx]),
-                _ => d,
+                Less | Greater => d,
             }
         },
     )
