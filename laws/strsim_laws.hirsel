@@ -1200,22 +1200,31 @@ fn fuzzy_subsequence_and_trace_agree_on_all_short_candidates() {
 
 @test
 pub fn unicode_levenshtein_myers_boundaries() -> Result[(), String] {
-    let lengths: List[u64] = [63, 64, 65, 127, 128, 129]
-    let mut cases: u64 = 0
+    let lengths: List[u64] = [31, 32, 33, 63, 64, 65, 127, 128, 129, 300]
     for n in lengths {
-        for round in 0u64 .. 200 {
+        for round in 0u64 .. 60 {
             let mut seed_a = 0x1234 + round * 97 + n
             let mut seed_b = 0xabcd + round * 131 + n * 3
-            let a = random_text(mut seed_a, n, 10)
-            let b = random_text(mut seed_b, n - (round % 3), 10)
+            // Every third pair draws from more characters than a byte can number.
+            let (a, b) = if round % 3 == 0 {
+                (wide_text(mut seed_a, n), wide_text(mut seed_b, n - round % 4))
+            } else {
+                (random_text(mut seed_a, n, 10), random_text(mut seed_b, n - round % 4, 10))
+            }
             let want = oracle_alignment(a, b, false)
             check_u64(strsim.levenshtein(a, b), want, "unicode boundary")?
             check_u64(strsim.levenshtein(b, a), want, "unicode boundary reverse")?
-            cases += 2
         }
     }
-    if cases != 2400 {
-        return Error("boundary case count")
-    }
     Ok(())
+}
+
+fn wide_text(mut seed: u64, len: u64) -> String {
+    let mut out = string.new()
+    for _ in 0u64 .. len {
+        seed = lcg(seed)
+        let code: u32 = int.truncate(0x4e00 + (seed >> 32) % 400)
+        string.push_char(mut out, option.unwrap_or(char.from_u32(code), 'a'))
+    }
+    take out
 }

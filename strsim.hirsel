@@ -349,21 +349,18 @@ pub fn levenshtein(a: String, b: String) -> u64 {
         }
         return levenshtein_ascii_myers_multi(bb, ab)
     }
-    if a_len >= b_len {
-        levenshtein_two_row(a_mid, b_mid, b_len)
+    let (long, short, short_len) = if a_len >= b_len {
+        (a_mid, b_mid, b_len)
     } else {
-        levenshtein_two_row(b_mid, a_mid, a_len)
+        (b_mid, a_mid, a_len)
     }
+    if short_len >= 32 {
+        return levenshtein_unicode_myers(long, short, short_len)
+    }
+    levenshtein_two_row(long, short, short_len)
 }
 
 fn levenshtein_two_row(long: String, short: String, short_len: u64) -> u64 {
-    if short_len > 16 {
-        return levenshtein_unicode_myers(long, short, short_len)
-    }
-    levenshtein_two_row_plain(long, short, short_len)
-}
-
-fn levenshtein_two_row_plain(long: String, short: String, short_len: u64) -> u64 {
     let short_chars = collect_chars(short)
     let mut row: List[u64] = list.with_capacity(short_len)
     for j in 0u64 .. short_len {
@@ -1859,41 +1856,78 @@ pub fn sorensen_dice(a: String, b: String) -> f64 {
     float.from_int(2 * intersection) / float.from_int(len1 + len2 - 2)
 }
 
-fn levenshtein_unicode_myers(long: String, short: String, short_len: u64) -> u64 {
-    let short_chars = collect_chars(short)
-    let mut ids: Map[char, u8] = map.new()
-    let mut unique: u8 = 0
-    let mut short_bytes: Bytes = list.with_capacity(short_len)
-    for j in 0u64 .. short_len {
-        let id = match map.get(ids, short_chars[j]) {
+// Myers' bit-parallel distance over scalar ids, one 64-row block of `short` at
+// a time. `carry` holds what each column passes down: 1 for +1, 2 for -1.
+cold fn levenshtein_unicode_myers(long: String, short: String, short_len: u64) -> u64 {
+    let mut ids: Map[char, u32] = map.new()
+    let mut unique = 0u32
+    let mut short_ids: List[u32] = list.with_capacity(short_len)
+    let mut at = 0u64
+    while let Some((ch, next)) = string.next_scalar(short, at) {
+        let id = match map.get(ids, ch) {
             Some(id) => id,
             None => {
-                if unique == 127 {
-                    return levenshtein_two_row_plain(long, short, short_len)
-                }
-                let id = unique
                 unique += 1
-                map.insert(mut ids, short_chars[j], id)
-                id
+                map.insert(mut ids, ch, unique)
+                unique
             },
         }
-        list.push(mut short_bytes, id)
+        list.push(mut short_ids, id)
+        at = next
     }
-    let mut long_bytes: Bytes = list.with_capacity(string.scalar_count(long))
-    let mut at: u64 = 0
+    let long_len = string.scalar_count(long)
+    let mut long_ids: List[u32] = list.with_capacity(long_len)
+    at = 0
     while let Some((ch, next)) = string.next_scalar(long, at) {
         list.push(
-            mut long_bytes,
+            mut long_ids,
             match map.get(ids, ch) {
                 Some(id) => id,
-                None => 127
+                None => 0
             },
         )
         at = next
     }
-    if short_len <= 64 {
-        levenshtein_ascii_myers64(long_bytes, short_bytes)
-    } else {
-        levenshtein_ascii_myers_multi(long_bytes, short_bytes)
+    let mut peq: List[u64] = list.new()
+    list.fill(mut peq, int.widen(unique) + 1, 0u64)
+    let mut carry: Bytes = list.new()
+    list.fill(mut carry, long_len, 1u8)
+    let mut start = 0u64
+    while start < short_len {
+        let rows = min2(short_len - start, 64)
+        for j in 0u64 .. rows {
+            let id: u64 = int.widen(short_ids[start + j])
+            peq[id] = peq[id] | (1u64 << j)
+        }
+        let mut pv = 0xffffffffffffffffu64
+        let mut mv = 0u64
+        for i in 0u64 .. long_len {
+            let id: u64 = int.widen(long_ids[i])
+            let eq = peq[id]
+            let above: u64 = int.widen(carry[i])
+            let xv = eq | mv
+            let a = eq | (above >> 1)
+            let xh = (int.wrapping_add(a & pv, pv) ^ pv) | a
+            let ph = mv | ~(xh | pv)
+            let mh = pv & xh
+            carry[i] = int.truncate(((ph >> (rows - 1)) & 1) | (((mh >> (rows - 1)) & 1) << 1))
+            let ph_s = (ph << 1) | (above & 1)
+            let mh_s = (mh << 1) | (above >> 1)
+            pv = mh_s | ~(xv | ph_s)
+            mv = ph_s & xv
+        }
+        for j in 0u64 .. rows {
+            peq[int.widen(short_ids[start + j])] = 0
+        }
+        start += rows
     }
+    let mut score = short_len
+    for step in carry {
+        if step == 1 {
+            score += 1
+        } else if step == 2 {
+            score -= 1
+        }
+    }
+    score
 }
