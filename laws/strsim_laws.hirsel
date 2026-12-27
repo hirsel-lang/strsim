@@ -1197,3 +1197,23 @@ fn fuzzy_subsequence_and_trace_agree_on_all_short_candidates() {
         }
     }
 }
+
+@test
+pub fn unicode_levenshtein_myers_boundaries() -> Result[(), String] {
+    let lengths: List[u64] = [63, 64, 65, 127, 128, 129]
+    let mut cases: u64 = 0
+    for n in lengths {
+        for round in 0u64 .. 200 {
+            let mut seed_a = 0x1234 + round * 97 + n
+            let mut seed_b = 0xabcd + round * 131 + n * 3
+            let a = random_text(mut seed_a, n, 10)
+            let b = random_text(mut seed_b, n - (round % 3), 10)
+            let want = oracle_alignment(a, b, false)
+            check_u64(strsim.levenshtein(a, b), want, "unicode boundary")?
+            check_u64(strsim.levenshtein(b, a), want, "unicode boundary reverse")?
+            cases += 2
+        }
+    }
+    if cases != 2400 { return Error("boundary case count") }
+    Ok(())
+}
