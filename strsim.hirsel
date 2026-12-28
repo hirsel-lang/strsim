@@ -156,16 +156,6 @@ fn differing_range(a: String, b: String) -> (u64, u64, u64) noalloc {
     (start, end_a, end_b)
 }
 
-fn scalar_count_from(s: String, start: u64) -> u64 noalloc {
-    let mut count: u64 = 0
-    let mut at = start
-    while let Some((_, next)) = string.next_scalar(s, at) {
-        count += 1
-        at = next
-    }
-    count
-}
-
 fn single_scalar_distance(long: String, long_len: u64, ch: char) -> u64 noalloc {
     if long_len <= 1 {
         return long_len
@@ -1149,11 +1139,11 @@ pub fn hamming(a: String, b: String) -> Result[u64, Error] noalloc {
             },
             (None, None) => return Ok(diff),
             (Some((_, na2)), None) => {
-                len_a += 1 + scalar_count_from(a, na2)
+                len_a += 1 + string.scalar_count(string.slice(a, na2, string.byte_len(a)))
                 return Error(DifferentLengthArgs(left: len_a, right: len_b))
             },
             (None, Some((_, nb2))) => {
-                len_b += 1 + scalar_count_from(b, nb2)
+                len_b += 1 + string.scalar_count(string.slice(b, nb2, string.byte_len(b)))
                 return Error(DifferentLengthArgs(left: len_a, right: len_b))
             },
         }
