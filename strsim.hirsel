@@ -1907,35 +1907,43 @@ pub fn sorensen_dice(a: String, b: String) -> f64 {
 // The scalars of both strings numbered from 1 in the order `short` first holds them,
 // with 0 for one that only `long` holds, and the count of numbers in use.
 fn scalar_ids(long: String, short: String, short_len: u64) -> (List[u32], List[u32], u64) {
-    let mut ids: Map[char, u32] = map.new()
+    // Open-addressed and at most half full. A free slot's id is 0.
+    let mut size = 128u64
+    while size < 2 * short_len {
+        size *= 2
+    }
+    let mut codes: List[u32] = list.filled(size, 0u32)
+    let mut ids: List[u32] = list.filled(size, 0u32)
     let mut unique = 0u32
     let mut short_ids: List[u32] = list.with_capacity(short_len)
     let mut at = 0u64
     while let Some((ch, next)) = string.next_scalar(short, at) {
-        let id = match map.get(ids, ch) {
-            Some(id) => id,
-            None => {
-                unique += 1
-                map.insert(mut ids, ch, unique)
-                unique
-            },
+        let code = char.to_u32(ch)
+        let slot = id_slot(codes, ids, code)
+        if ids[slot] == 0 {
+            unique += 1
+            codes[slot] = code
+            ids[slot] = unique
         }
-        list.push(mut short_ids, id)
+        list.push(mut short_ids, ids[slot])
         at = next
     }
     let mut long_ids: List[u32] = list.with_capacity(string.scalar_count(long))
     at = 0
     while let Some((ch, next)) = string.next_scalar(long, at) {
-        list.push(
-            mut long_ids,
-            match map.get(ids, ch) {
-                Some(id) => id,
-                None => 0
-            },
-        )
+        list.push(mut long_ids, ids[id_slot(codes, ids, char.to_u32(ch))])
         at = next
     }
-    (long_ids, short_ids, int.widen(unique) + 1)
+    (take long_ids, take short_ids, int.widen(unique) + 1)
+}
+
+fn id_slot(codes: View[List[u32]], ids: View[List[u32]], code: u32) -> u64 noalloc {
+    let mask = list.len(ids) - 1
+    let mut slot = int.widen(code) & mask
+    while ids[slot] != 0 && codes[slot] != code {
+        slot = (slot + 1) & mask
+    }
+    slot
 }
 
 // Myers' bit-parallel distance over scalar ids, one 64-row block of `short` at
