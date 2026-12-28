@@ -33,7 +33,7 @@ for positions also stores links for winning character matches.
 ## Edit distances
 
 * `strsim.levenshtein(a, b) -> u64`: minimum single-scalar insertions,
-  deletions, and substitutions using a two-row `O(min(m, n))`-memory DP buffer.
+  deletions, and substitutions bit-parallel, 64 cells at a time.
 * `strsim.normalized_levenshtein(a, b) -> f64`: normalized similarity in
   `[0.0, 1.0]` (`1.0` for identical or both-empty strings).
 * `strsim.osa_distance(a, b) -> u64`: Optimal String Alignment (restricted

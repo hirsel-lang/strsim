@@ -1199,31 +1199,38 @@ fn fuzzy_subsequence_and_trace_agree_on_all_short_candidates() {
 }
 
 @test
-pub fn unicode_levenshtein_myers_boundaries() -> Result[(), String] {
+pub fn bit_parallel_block_boundaries() -> Result[(), String] {
     let lengths: List[u64] = [31, 32, 33, 63, 64, 65, 127, 128, 129, 300]
     for n in lengths {
         for round in 0u64 .. 60 {
             let mut seed_a = 0x1234 + round * 97 + n
             let mut seed_b = 0xabcd + round * 131 + n * 3
-            // Every third pair draws from more characters than a byte can number.
-            let (a, b) = if round % 3 == 0 {
-                (wide_text(mut seed_a, n), wide_text(mut seed_b, n - round % 4))
-            } else {
-                (random_text(mut seed_a, n, 10), random_text(mut seed_b, n - round % 4, 10))
+            // One pair in three draws from more characters than a byte can number, and one
+            // from so few that swapped neighbours are common, on block edges too.
+            let (a, b) = match round % 3 {
+                0 => (
+                    text_of(mut seed_a, n, 0x4e00, 400),
+                    text_of(mut seed_b, n - round % 4, 0x4e00, 400),
+                ),
+                1 => (random_text(mut seed_a, n, 10), random_text(mut seed_b, n - round % 4, 10)),
+                _ => (text_of(mut seed_a, n, 0x61, 3), text_of(mut seed_b, n - round % 4, 0x61, 3)),
             }
             let want = oracle_alignment(a, b, false)
-            check_u64(strsim.levenshtein(a, b), want, "unicode boundary")?
-            check_u64(strsim.levenshtein(b, a), want, "unicode boundary reverse")?
+            check_u64(strsim.levenshtein(a, b), want, "levenshtein boundary")?
+            check_u64(strsim.levenshtein(b, a), want, "levenshtein boundary reverse")?
+            let swaps = oracle_alignment(a, b, true)
+            check_u64(strsim.osa_distance(a, b), swaps, "osa boundary")?
+            check_u64(strsim.osa_distance(b, a), swaps, "osa boundary reverse")?
         }
     }
     Ok(())
 }
 
-fn wide_text(mut seed: u64, len: u64) -> String {
+fn text_of(mut seed: u64, len: u64, first: u64, letters: u64) -> String {
     let mut out = string.new()
     for _ in 0u64 .. len {
         seed = lcg(seed)
-        let code: u32 = int.truncate(0x4e00 + (seed >> 32) % 400)
+        let code: u32 = int.truncate(first + (seed >> 32) % letters)
         string.push_char(mut out, option.unwrap_or(char.from_u32(code), 'a'))
     }
     take out

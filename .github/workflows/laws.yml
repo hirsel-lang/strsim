@@ -31,7 +31,7 @@ jobs:
         hirsel.ai/strsim@1/laws/jaro_winkler_strsim_rs_suite
         hirsel.ai/strsim@1/laws/jellyfish_reference_values
         hirsel.ai/strsim@1/laws/levenshtein_strsim_rs_suite
-        hirsel.ai/strsim@1/laws/unicode_levenshtein_myers_boundaries
+        hirsel.ai/strsim@1/laws/bit_parallel_block_boundaries
         hirsel.ai/strsim@1/laws/long_inputs_with_near_answers
         hirsel.ai/strsim@1/laws/metrics_match_their_definitions
         hirsel.ai/strsim@1/laws/normalized_damerau_levenshtein_strsim_rs_suite
