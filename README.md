@@ -40,8 +40,9 @@ for positions also stores links for winning character matches.
   Damerau-Levenshtein where each substring is edited at most once) in
   `O(min(m, n))` memory.
 * `strsim.damerau_levenshtein(a, b) -> u64`: true unrestricted
-  Damerau-Levenshtein distance using the linear-space Zhao & Sahni algorithm
-  (satisfies the triangle inequality; e.g. `damerau_levenshtein("ca", "abc") == 2`).
+  Damerau-Levenshtein distance, 64 rows at a time in linear space. A swap
+  can span deletions or precede insertions, so `damerau_levenshtein("ca", "abc") == 2`.
+  Long comparisons with a distance cutoff use a banded Zhao–Sahni table.
 * `strsim.normalized_damerau_levenshtein(a, b) -> f64`: normalized similarity
   in `[0.0, 1.0]`.
 * The three distances take `O(m * n)` time for the parts left after removing any

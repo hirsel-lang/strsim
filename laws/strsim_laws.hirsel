@@ -432,7 +432,7 @@ fn chars_of(s: String) -> List[char] {
     out
 }
 
-// Oracle: the Lowrance-Wagner table, for the package's linear-space Zhao-Sahni distance.
+// Oracle: the Lowrance-Wagner table, for the bit-parallel and banded distances.
 fn oracle_damerau_levenshtein(a: String, b: String) -> u64 {
     let ac = chars_of(a)
     let bc = chars_of(b)
@@ -548,7 +548,7 @@ pub fn damerau_levenshtein_matches_2d_oracle() -> Result[(), String] {
             let fast = strsim.damerau_levenshtein(a, b)
             let exact = oracle_damerau_levenshtein(a, b)
             if fast != exact {
-                return Error("Zhao-Sahni damerau_levenshtein disagreed with 2D oracle")
+                return Error("damerau_levenshtein disagreed with 2D oracle")
             }
         }
     }
@@ -1078,6 +1078,28 @@ pub fn long_inputs_with_near_answers() -> Result[(), String] {
     check_f64_eq(strsim.jaro(ones, ones), 1.0, "jaro of one repeated scalar")?
     let far = strsim.suggest(ones, [string.from(a), string.from(ones)], 3, 5)
     check_suggestions(far, [strsim.Suggestion(candidate: ones, distance: 0)], "suggest far")
+}
+
+@test
+pub fn unrestricted_swaps_at_word_boundaries() -> Result[(), String] {
+    let mut pad = string.new()
+    for i in 1u64 .. 195 {
+        string.push_char(mut pad, '界')
+        if i % 64 <= 2 || i % 64 >= 60 {
+            for gap in ["", "β", "βγδ"] {
+                let a = "x\(pad)ca終!"
+                let b = "y\(pad)a\(gap)c終?"
+                let want = oracle_damerau_levenshtein(a, b)
+                check_u64(strsim.damerau_levenshtein(a, b), want, "swap across boundary")?
+                check_u64(strsim.damerau_levenshtein(b, a), want, "reverse across boundary")?
+                let c = "y\(pad)c\(gap)a終?"
+                let d = "x\(pad)ac終!zzzz"
+                let reverse = oracle_damerau_levenshtein(c, d)
+                check_u64(strsim.damerau_levenshtein(c, d), reverse, "swap after deletions")?
+            }
+        }
+    }
+    Ok(())
 }
 
 fn check_cutoffs(a: String, b: String) -> Result[(), String] {
