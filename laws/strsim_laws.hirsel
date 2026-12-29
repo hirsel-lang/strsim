@@ -1277,3 +1277,18 @@ fn text_of(mut seed: u64, len: u64, first: u64, letters: u64) -> String {
     }
     take out
 }
+
+@test
+pub fn asymmetric_ascii_blocks_preserve_the_final_column() -> Result[(), String] {
+    let mut seed = 0x726f7773u64
+    let short = text_of(mut seed, 65, 0x61, 4)
+    let lengths: List[u64] = [127, 128, 129, 511, 512, 513]
+    for n in lengths {
+        let middle = text_of(mut seed, n - 2, 0x61, 4)
+        let long = "x\(middle)y"
+        let want = oracle_alignment(short, long, false)
+        check_u64(strsim.levenshtein(short, long), want, "two pattern blocks")?
+        check_u64(strsim.levenshtein(long, short), want, "two pattern blocks reversed")?
+    }
+    Ok(())
+}
