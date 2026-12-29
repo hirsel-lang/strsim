@@ -1289,6 +1289,34 @@ pub fn asymmetric_ascii_blocks_preserve_the_final_column() -> Result[(), String]
         let want = oracle_alignment(short, long, false)
         check_u64(strsim.levenshtein(short, long), want, "two pattern blocks")?
         check_u64(strsim.levenshtein(long, short), want, "two pattern blocks reversed")?
+        let swaps = oracle_alignment(short, long, true)
+        check_u64(strsim.osa_distance(short, long), swaps, "asymmetric OSA")?
+        check_u64(strsim.osa_distance(long, short), swaps, "reversed asymmetric OSA")?
+    }
+    Ok(())
+}
+
+@test
+pub fn unicode_masks_distinguish_colliding_scalars() -> Result[(), String] {
+    // All the scalars ending in ff collide. The first collision wraps the table.
+    let sizes: List[u64] = [63, 64, 65, 126, 127, 128, 129, 130]
+    for n in sizes {
+        let mut pattern = string.new()
+        let mut text = string.new()
+        for i in 0u64 .. n {
+            let code: u32 = int.narrow(255 + i * 256)
+            let ch = option.unwrap(char.from_u32(code))
+            string.push_char(mut pattern, ch)
+            if i % 5 == 0 {
+                string.push_char(mut text, '🦀')
+            } else {
+                string.push_char(mut text, ch)
+            }
+        }
+        let other = "\x00\(text)\u{ffff}"
+        let want = oracle_alignment(pattern, other, false)
+        check_u64(strsim.levenshtein(pattern, other), want, "Unicode mask collision")?
+        check_u64(strsim.levenshtein(other, pattern), want, "reversed Unicode mask collision")?
     }
     Ok(())
 }
