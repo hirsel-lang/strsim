@@ -1292,6 +1292,11 @@ pub fn asymmetric_ascii_blocks_preserve_the_final_column() -> Result[(), String]
         let swaps = oracle_alignment(short, long, true)
         check_u64(strsim.osa_distance(short, long), swaps, "asymmetric OSA")?
         check_u64(strsim.osa_distance(long, short), swaps, "reversed asymmetric OSA")?
+        // The window leaves the shorter string before the longer one ends.
+        let near = oracle_jaro(short, long)
+        check_f64_delta(strsim.jaro(short, long), near, 1e-12, "asymmetric jaro")?
+        let back = oracle_jaro(long, short)
+        check_f64_delta(strsim.jaro(long, short), back, 1e-12, "reversed asymmetric jaro")?
     }
     Ok(())
 }
@@ -1324,6 +1329,10 @@ pub fn unicode_masks_distinguish_colliding_scalars() -> Result[(), String] {
         let swaps = oracle_alignment(pattern, other, true)
         check_u64(strsim.osa_distance(pattern, other), swaps, "OSA with colliding masks")?
         check_u64(strsim.osa_distance(other, pattern), swaps, "reversed OSA with colliding masks")?
+        let near = oracle_jaro(pattern, other)
+        check_f64_delta(strsim.jaro(pattern, other), near, 1e-12, "jaro with colliding scalars")?
+        let back = oracle_jaro(other, pattern)
+        check_f64_delta(strsim.jaro(other, pattern), back, 1e-12, "reversed jaro collision")?
     }
     Ok(())
 }
