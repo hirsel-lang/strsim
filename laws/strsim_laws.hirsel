@@ -1357,6 +1357,14 @@ pub fn diagonal_band_matches_full_alignment() -> Result[(), String] {
                 check_u64(strsim.osa_distance(a, b), osa, "swap on shifted diagonal")?
                 check_u64(strsim.osa_distance(b, a), osa, "reversed swap on shifted diagonal")?
             }
+            // Deletions or insertions inside a swap move it off its diagonal.
+            let c = "\(left)\(run)bc\(run)zz"
+            for middle in ["cddb", "bddc", "cbdd"] {
+                let d = "\(run)\(middle)\(run)\(right)"
+                let far = oracle_damerau_levenshtein(c, d)
+                check_u64(strsim.damerau_levenshtein(c, d), far, "gap in a shifted swap")?
+                check_u64(strsim.damerau_levenshtein(d, c), far, "reversed gap in a shifted swap")?
+            }
         }
     }
     Ok(())

@@ -855,25 +855,80 @@ fn dl_word(long: String, short: String, rows: u64) -> u64 noalloc {
     score
 }
 
+// The unrestricted recurrence in the band of DiagonalBand, for equal
+// lengths. A result of 62 or more is only a bound. Row r owns bit r % 64
+// of its symbol's mask while it is inside the band, so the row that
+// enters takes the bit of the row that leaves.
+fn dl_band[T: integer](columns: List[T], rows: List[T], symbols: u64) -> u64 {
+    let len = list.len(rows)
+    let mut masks = list.filled(symbols, 0u64)
+    for r in 0u64 .. min2(32, len) {
+        let id: u64 = int.narrow(rows[r])
+        masks[id] = masks[id] | (1u64 << r)
+    }
+    let mut positive = 0xffffffff80000000u64
+    let mut negative = 0x7fffffffu64
+    let mut previous = 0u64
+    let mut swapped = 0u64
+    let mut pending = 0u64
+    let mut score = 0u64
+    for i in 0u64 .. len {
+        let edge = 1u64 << ((i + 32) & 63)
+        if i >= 32 {
+            let id: u64 = int.narrow(rows[i - 32])
+            masks[id] = masks[id] & ~edge
+        }
+        if i + 32 < len {
+            let id: u64 = int.narrow(rows[i + 32])
+            masks[id] = masks[id] | edge
+        }
+        let eq = int.rotate_right(masks[int.narrow(columns[i])], int.truncate((i + 33) & 63))
+        // The last column's vectors sit one row higher in the band.
+        let before = previous >> 1
+        let waiting = pending >> 1
+        let gaps = positive & ~(before | eq)
+        let deletes = int.wrapping_add((eq & ~(swapped >> 1)) << 1, gaps)
+        swapped = (before & deletes) | ((waiting & eq) << 1)
+        let diagonal = (int.wrapping_add(positive, positive & eq) ^ positive)
+            | eq
+            | negative
+            | swapped
+        let up = negative | ~(diagonal | positive)
+        let down = positive & diagonal
+        pending = ((eq >> 1) & ~swapped) | (waiting & up)
+        score += ((~diagonal) >> 31) & 1
+        positive = down | ~((diagonal >> 1) | up) | 0x8000000000000000
+        negative = (diagonal >> 1) & up
+        previous = eq
+    }
+    score
+}
+
 // Process one strip at a time so masks use linear space even for a large
 // alphabet. Each column passes two deltas, the deletion and insertion
 // frontiers and the diagonal carry to the next strip.
-fn dl_blocks(long: String, short: String, short_len: u64) -> u64 {
-    let (columns, rows, ids) = scalar_ids(long, short, string.scalar_count(long), short_len)
-    let mut masks = list.filled(ids, 0u64)
+fn dl_blocks[T: integer](columns: List[T], rows: List[T], symbols: u64) -> u64 {
+    let short_len = list.len(rows)
+    if list.len(columns) == short_len {
+        let score = dl_band(columns, rows, symbols)
+        if score < 62 {
+            return score
+        }
+    }
+    let mut masks = list.filled(symbols, 0u64)
     let mut carry = list.filled(list.len(columns), 1u8)
     let mut start = 0u64
     while start < short_len {
         let count = min2(64, short_len - start)
         let last = count - 1
         for j in 0u64 .. count {
-            let id: u64 = int.widen(rows[start + j])
+            let id: u64 = int.narrow(rows[start + j])
             masks[id] = masks[id] | (1u64 << j)
         }
         let below = if start + count < short_len {
             rows[start + count]
         } else {
-            0u32
+            0
         }
         let mut positive = 0xffffffffffffffffu64
         let mut negative = 0u64
@@ -882,7 +937,7 @@ fn dl_blocks(long: String, short: String, short_len: u64) -> u64 {
         let mut swapped = 0u64
         for i in 0u64 .. list.len(columns) {
             let above: u64 = int.widen(carry[i])
-            let eq = masks[int.widen(columns[i])]
+            let eq = masks[int.narrow(columns[i])]
             let starts = eq & ~swapped
             let gaps = positive & ~(previous | eq)
             let deletes = int.wrapping_add((starts << 1) | ((above >> 2) & 1), gaps)
@@ -926,7 +981,7 @@ fn dl_blocks(long: String, short: String, short_len: u64) -> u64 {
             previous = eq
         }
         for j in 0u64 .. count {
-            masks[int.widen(rows[start + j])] = 0
+            masks[int.narrow(rows[start + j])] = 0
         }
         start += count
     }
@@ -1091,7 +1146,11 @@ pkg fn damerau_levenshtein_within(full_a: String, full_b: String, cutoff: u64) -
         return min2(dl_word(long, short, short_len), max_val)
     }
     if band == longest {
-        return dl_blocks(long, short, short_len)
+        if len1 == a_bytes && len2 == b_bytes {
+            return dl_blocks(string.as_bytes(long), string.as_bytes(short), 128)
+        }
+        let (columns, rows, ids) = scalar_ids(long, short, longest, short_len)
+        return dl_blocks(columns, rows, ids)
     }
     if len1 == a_bytes && len2 == b_bytes {
         let ab = string.as_bytes(a)
