@@ -1221,6 +1221,25 @@ fn fuzzy_subsequence_and_trace_agree_on_all_short_candidates() {
 }
 
 @test
+pub fn shared_prefix_keeps_the_full_jaro_window() -> Result[(), String] {
+    let mut prefix = string.new()
+    string.push_repeat(mut prefix, "a😀", 70)
+    let lengths: List[u64] = [1, 15, 16, 63, 64, 65, 127, 128, 129]
+    for n in lengths {
+        let mut repeat = string.new()
+        string.push_repeat(mut repeat, "界", n - 1)
+        let a = "\(prefix)é\(repeat)"
+        let b = "\(prefix)è\(repeat)é"
+        let c = "\(prefix)\(repeat)é"
+        for (x, y) in [(clone(a), clone(b)), (clone(a), clone(c)), (clone(prefix), clone(b))] {
+            check_f64_delta(strsim.jaro(x, y), oracle_jaro(x, y), 1e-12, "prefix window")?
+            check_f64_delta(strsim.jaro(y, x), oracle_jaro(y, x), 1e-12, "reverse window")?
+        }
+    }
+    Ok(())
+}
+
+@test
 pub fn bit_parallel_block_boundaries() -> Result[(), String] {
     let lengths: List[u64] = [31, 32, 33, 63, 64, 65, 127, 128, 129, 300]
     for n in lengths {
@@ -1240,6 +1259,7 @@ pub fn bit_parallel_block_boundaries() -> Result[(), String] {
             let want = oracle_alignment(a, b, false)
             check_u64(strsim.levenshtein(a, b), want, "levenshtein boundary")?
             check_u64(strsim.levenshtein(b, a), want, "levenshtein boundary reverse")?
+            check_f64_delta(strsim.jaro(a, b), oracle_jaro(a, b), 1e-12, "jaro boundary")?
             let swaps = oracle_alignment(a, b, true)
             check_u64(strsim.osa_distance(a, b), swaps, "osa boundary")?
             check_u64(strsim.osa_distance(b, a), swaps, "osa boundary reverse")?
