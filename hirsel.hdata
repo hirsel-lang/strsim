@@ -1,7 +1,8 @@
 pkg_v1.Package(
     name: "hirsel.ai/strsim",
     version: "1.0.0",
-    min_hirsel: "0.5.0",
+    min_hirsel: "0.6.0",
+    license: Some("MIT"),
     description: Some(
         "Zero-authority Unicode string similarity, edit distance, and deterministic typo-suggestion library.",
     ),
@@ -12,6 +13,7 @@ pkg_v1.Package(
         ("fuzzy.hirsel", "strsim"),
         ("suggest.hirsel", "strsim"),
     ],
+    assets: Some(["NOTICES.md"]),
     dependencies: [("std", Toolchain(package: "std", major: 1, authority: []))],
     tests: Some(Tests(
         sources: [

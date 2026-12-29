@@ -1,4 +1,10 @@
-# References
+# Third-party notices
+
+The original Hirsel source in `hirsel.ai/strsim` is licensed under the MIT license.
+The package files `strsim.hirsel`, `fuzzy.hirsel`, and `suggest.hirsel` port and change metric definitions and algorithms from
+[`rapidfuzz/strsim-rs`](https://github.com/rapidfuzz/strsim-rs) (`186d59bb71c7797915f9113f86489c9a4bf4268a`, MIT) and
+[`rapidfuzz/rapidfuzz-cpp`](https://github.com/rapidfuzz/rapidfuzz-cpp) (`f2c8cb2e6a961ec997d2f9e2c61f0fc347bc569d`, MIT).
+`jamesturk/jellyfish` (`922a6395d02bc1f405bcd6466252dfdb58225c3f`, MIT) applies to test-only reference values outside the published package.
 
 `hirsel.ai/strsim` uses the repository MIT license. Its metric definitions,
 Unicode scalar semantics, algorithms, and reference test vectors were informed
