@@ -48,4 +48,5 @@ jobs:
         hirsel.ai/strsim@1/laws/fuzzy_subsequence_and_trace_agree_on_all_short_candidates
         hirsel.ai/strsim@1/laws/shared_prefix_keeps_the_full_jaro_window
         hirsel.ai/strsim@1/laws/unrestricted_swaps_at_word_boundaries
-      floors: '{".": 25}'
+        hirsel.ai/strsim@1/laws/asymmetric_ascii_blocks_preserve_the_final_column
+      floors: '{".": 26}'
