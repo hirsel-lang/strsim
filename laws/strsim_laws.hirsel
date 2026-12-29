@@ -1307,7 +1307,11 @@ pub fn unicode_masks_distinguish_colliding_scalars() -> Result[(), String] {
             let code: u32 = int.narrow(255 + i * 256)
             let ch = option.unwrap(char.from_u32(code))
             string.push_char(mut pattern, ch)
-            if i % 5 == 0 {
+            if i % 64 == 63 && i + 1 < n {
+                string.push_char(mut text, option.unwrap(char.from_u32(code + 256)))
+            } else if i > 0 && i % 64 == 0 {
+                string.push_char(mut text, option.unwrap(char.from_u32(code - 256)))
+            } else if i % 5 == 0 {
                 string.push_char(mut text, '🦀')
             } else {
                 string.push_char(mut text, ch)
@@ -1317,6 +1321,34 @@ pub fn unicode_masks_distinguish_colliding_scalars() -> Result[(), String] {
         let want = oracle_alignment(pattern, other, false)
         check_u64(strsim.levenshtein(pattern, other), want, "Unicode mask collision")?
         check_u64(strsim.levenshtein(other, pattern), want, "reversed Unicode mask collision")?
+        let swaps = oracle_alignment(pattern, other, true)
+        check_u64(strsim.osa_distance(pattern, other), swaps, "OSA with colliding masks")?
+        check_u64(strsim.osa_distance(other, pattern), swaps, "reversed OSA with colliding masks")?
+    }
+    Ok(())
+}
+
+@test
+pub fn diagonal_band_matches_full_alignment() -> Result[(), String] {
+    for symbol in ["a", "界"] {
+        let mut run = string.new()
+        string.push_repeat(mut run, symbol, 65)
+        for offset in 28u64 .. 35 {
+            let mut left = string.new()
+            let mut right = string.new()
+            string.push_repeat(mut left, "x", offset)
+            string.push_repeat(mut right, "y", offset)
+            let a = "\(left)\(run)bc\(run)"
+            for middle in ["bc", "cb", "cd"] {
+                let b = "\(run)\(middle)\(run)\(right)"
+                let lev = oracle_alignment(a, b, false)
+                let osa = oracle_alignment(a, b, true)
+                check_u64(strsim.levenshtein(a, b), lev, "positive offset")?
+                check_u64(strsim.levenshtein(b, a), lev, "negative offset")?
+                check_u64(strsim.osa_distance(a, b), osa, "swap on shifted diagonal")?
+                check_u64(strsim.osa_distance(b, a), osa, "reversed swap on shifted diagonal")?
+            }
+        }
     }
     Ok(())
 }

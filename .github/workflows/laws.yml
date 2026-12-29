@@ -50,4 +50,5 @@ jobs:
         hirsel.ai/strsim@1/laws/unrestricted_swaps_at_word_boundaries
         hirsel.ai/strsim@1/laws/asymmetric_ascii_blocks_preserve_the_final_column
         hirsel.ai/strsim@1/laws/unicode_masks_distinguish_colliding_scalars
-      floors: '{".": 27}'
+        hirsel.ai/strsim@1/laws/diagonal_band_matches_full_alignment
+      floors: '{".": 28}'
