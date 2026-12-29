@@ -46,4 +46,6 @@ jobs:
         hirsel.ai/strsim@1/laws/banded_distance_matches_full
         hirsel.ai/strsim@1/laws/fuzzy_scores_and_optimal_byte_positions
         hirsel.ai/strsim@1/laws/fuzzy_subsequence_and_trace_agree_on_all_short_candidates
+        hirsel.ai/strsim@1/laws/shared_prefix_keeps_the_full_jaro_window
+        hirsel.ai/strsim@1/laws/unrestricted_swaps_at_word_boundaries
       floors: '{".": 19}'
