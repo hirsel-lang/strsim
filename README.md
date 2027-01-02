@@ -2,7 +2,7 @@
 
 `hirsel.ai/strsim@1` is a standalone, zero-authority Unicode string similarity,
 edit distance, and typo-suggestion library for Hirsel. It uses only `std@1` and
-needs no grants. The minimum Hirsel version is 0.5.0.
+needs no grants. The minimum Hirsel version is 0.6.0.
 
 All metrics operate over Unicode scalar values (`char`), never raw UTF-8 bytes.
 

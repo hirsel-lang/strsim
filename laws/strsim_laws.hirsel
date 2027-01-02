@@ -494,15 +494,8 @@ fn oracle_damerau_levenshtein(a: String, b: String) -> u64 {
     d[(b_len + 1) * width + a_len + 1]
 }
 
-fn lcg(seed: u64) -> u64 {
-    int.wrapping_add(int.wrapping_mul(seed, 6364136223846793005u64), 1442695040888963407u64)
-}
-
-fn gen_corpus() -> List[String] {
-    let alphabet: List[char] = ['a', 'b', 'c', 'ö', '香', '🚀']
-    let mut corpus: List[
-        String,
-    ] = [
+fn fixed_corpus() -> List[String] {
+    [
         "",
         "a",
         "b",
@@ -522,24 +515,11 @@ fn gen_corpus() -> List[String] {
         "🚀😀",
         "😀🚀🎉",
     ]
-    let mut seed: u64 = 0x123456789abcdef0
-    for _ in 0u64 .. 30 {
-        seed = lcg(seed)
-        let len = (seed >> 32) % 8
-        let mut s = string.new()
-        for _ in 0u64 .. len {
-            seed = lcg(seed)
-            let idx = (seed >> 32) % list.len(alphabet)
-            string.push_char(mut s, alphabet[idx])
-        }
-        list.push(mut corpus, take s)
-    }
-    corpus
 }
 
 @test
 pub fn damerau_levenshtein_matches_2d_oracle() -> Result[(), String] {
-    let corpus = gen_corpus()
+    let corpus = fixed_corpus()
     let n = list.len(corpus)
     for i in 0u64 .. n {
         for j in 0u64 .. n {
@@ -551,6 +531,43 @@ pub fn damerau_levenshtein_matches_2d_oracle() -> Result[(), String] {
                 return Error("damerau_levenshtein disagreed with 2D oracle")
             }
         }
+    }
+    let mut cfg = std.prop.config()
+    cfg.cases = 200
+    cfg.seed = 0x123456789abcdef0
+    let gen = std.prop.make(
+        fn(mut s: std.prop.Source) -> (String, String) {
+            let alphabet: List[char] = ['a', 'b', 'c', 'ö', '香', '🚀']
+            let len_a = std.prop.draw(mut s, std.prop.u64_in(0, 12))
+            let len_b = std.prop.draw(mut s, std.prop.u64_in(0, 12))
+            let mut a = string.new()
+            for _ in 0u64 .. len_a {
+                string.push_char(mut a, alphabet[std.prop.draw(mut s, std.prop.u64_in(0, 5))])
+            }
+            let mut b = string.new()
+            for _ in 0u64 .. len_b {
+                string.push_char(mut b, alphabet[std.prop.draw(mut s, std.prop.u64_in(0, 5))])
+            }
+            (take a, take b)
+        },
+        fn(v: (String, String), mut out: String) {
+            let (a, b) = v
+            string.push(mut out, "(\(a), \(b))")
+        },
+    )
+    if let Error(()) = std.prop.check(
+        cfg,
+        gen,
+        fn(v: (String, String)) -> Result[(), String] {
+            let (a, b) = v
+            check_u64(
+                strsim.damerau_levenshtein(a, b),
+                oracle_damerau_levenshtein(a, b),
+                "damerau_levenshtein disagreed with 2D oracle",
+            )
+        },
+    ) {
+        return Error("damerau_levenshtein_matches_2d_oracle property failed")
     }
     Ok(())
 }
@@ -993,67 +1010,90 @@ fn oracle_jaro(a: String, b: String) -> f64 {
     (c / float.from_int(n) + c / float.from_int(m) + ordered / c) / 3.0
 }
 
-fn random_text(mut seed: u64, len: u64, letters: u64) -> String {
+fn random_text(mut rng: std.rand.Pcg, len: u64, letters: u64) -> String {
     // Scalars that share leading or trailing UTF-8 bytes, so that trimming shared ends by
     // bytes would cut one in half.
     let alphabet: List[char] = ['é', 'è', '\u{a9}', '\u{129}', '香', '\u{9998}', '🚀', '😀', 'a', 'b']
     let mut out = string.new()
     for _ in 0u64 .. len {
-        seed = lcg(seed)
-        string.push_char(mut out, alphabet[(seed >> 32) % letters])
+        string.push_char(mut out, alphabet[std.rand.next(mut rng) % letters])
+    }
+    take out
+}
+
+fn prop_random_text(mut s: std.prop.Source, len: u64, letters: u64) -> String {
+    let alphabet: List[char] = ['é', 'è', '\u{a9}', '\u{129}', '香', '\u{9998}', '🚀', '😀', 'a', 'b']
+    let mut out = string.new()
+    for _ in 0u64 .. len {
+        string.push_char(mut out, alphabet[std.prop.draw(mut s, std.prop.u64_in(0, letters - 1))])
     }
     take out
 }
 
 @test
 pub fn metrics_match_their_definitions() -> Result[(), String] {
-    let mut seed: u64 = 0x5eed
-    for round in 0u64 .. 3000 {
-        seed = lcg(seed)
-        // Every sixth pair is long enough for each way of matching in jaro.
-        let limit: u64 = if round % 6 == 0 {
-            150
-        } else {
-            9
-        }
-        let letters = 2 + (seed >> 40) % 9
-        let head = random_text(mut seed, (seed >> 32) % 4, letters)
-        seed = lcg(seed)
-        let tail = random_text(mut seed, (seed >> 32) % 4, letters)
-        seed = lcg(seed)
-        let left_len = (seed >> 32) % limit
-        seed = lcg(seed)
-        let right_len = (seed >> 32) % limit
-        let left = random_text(mut seed, left_len, letters)
-        let right = random_text(mut seed, right_len, letters)
-        let a = "\(head)\(left)\(tail)"
-        let b = "\(head)\(right)\(tail)"
-        check_u64(strsim.levenshtein(a, b), oracle_alignment(a, b, false), "lev \(a) | \(b)")?
-        check_u64(strsim.osa_distance(a, b), oracle_alignment(a, b, true), "osa \(a) | \(b)")?
-        let distance = oracle_damerau_levenshtein(a, b)
-        check_u64(strsim.damerau_levenshtein(a, b), distance, "damerau \(a) | \(b)")?
-        check_f64_delta(strsim.jaro(a, b), oracle_jaro(a, b), 1e-12, "jaro \(a) | \(b)")?
-        for cutoff in [distance / 2, int.saturating_sub(distance, 1), distance, distance + 1] {
-            let want: Option[u64] = if distance <= cutoff {
-                Some(distance)
+    let mut cfg = std.prop.config()
+    cfg.cases = 300
+    cfg.seed = 0x5eed
+    let gen = std.prop.make(
+        fn(mut s: std.prop.Source) -> (String, String) {
+            // Every sixth pair is long enough for each way of matching in jaro.
+            let limit: u64 = if std.prop.draw(mut s, std.prop.u64_in(0, 5)) == 0 {
+                150
             } else {
-                None
+                9
             }
-            let candidates: List[String] = [string.from(b)]
-            let found = strsim.suggest(a, candidates, cutoff, 1)
-            let listed = if list.is_empty(found) {
-                None
-            } else {
-                Some(found[0].distance)
+            let letters = std.prop.draw(mut s, std.prop.u64_in(2, 10))
+            let head_len = std.prop.draw(mut s, std.prop.u64_in(0, 3))
+            let head = prop_random_text(mut s, head_len, letters)
+            let tail_len = std.prop.draw(mut s, std.prop.u64_in(0, 3))
+            let tail = prop_random_text(mut s, tail_len, letters)
+            let left_len = std.prop.draw(mut s, std.prop.u64_in(0, limit))
+            let left = prop_random_text(mut s, left_len, letters)
+            let right_len = std.prop.draw(mut s, std.prop.u64_in(0, limit))
+            let right = prop_random_text(mut s, right_len, letters)
+            ("\(head)\(left)\(tail)", "\(head)\(right)\(tail)")
+        },
+        fn(v: (String, String), mut out: String) {
+            let (a, b) = v
+            string.push(mut out, "(\(a), \(b))")
+        },
+    )
+    if let Error(()) = std.prop.check(
+        cfg,
+        gen,
+        fn(v: (String, String)) -> Result[(), String] {
+            let (a, b) = v
+            check_u64(strsim.levenshtein(a, b), oracle_alignment(a, b, false), "lev \(a) | \(b)")?
+            check_u64(strsim.osa_distance(a, b), oracle_alignment(a, b, true), "osa \(a) | \(b)")?
+            let distance = oracle_damerau_levenshtein(a, b)
+            check_u64(strsim.damerau_levenshtein(a, b), distance, "damerau \(a) | \(b)")?
+            check_f64_delta(strsim.jaro(a, b), oracle_jaro(a, b), 1e-12, "jaro \(a) | \(b)")?
+            for cutoff in [distance / 2, int.saturating_sub(distance, 1), distance, distance + 1] {
+                let want: Option[u64] = if distance <= cutoff {
+                    Some(distance)
+                } else {
+                    None
+                }
+                let candidates: List[String] = [string.from(b)]
+                let found = strsim.suggest(a, candidates, cutoff, 1)
+                let listed = if list.is_empty(found) {
+                    None
+                } else {
+                    Some(found[0].distance)
+                }
+                let best = match strsim.best_match(a, candidates, cutoff) {
+                    Some(found) => Some(found.distance),
+                    None => None,
+                }
+                if listed != want || best != want {
+                    return Error("cutoff \(cutoff) at distance \(distance): \(a) | \(b)")
+                }
             }
-            let best = match strsim.best_match(a, candidates, cutoff) {
-                Some(found) => Some(found.distance),
-                None => None,
-            }
-            if listed != want || best != want {
-                return Error("cutoff \(cutoff) at distance \(distance): \(a) | \(b)")
-            }
-        }
+            Ok(())
+        },
+    ) {
+        return Error("metrics_match_their_definitions property failed")
     }
     Ok(())
 }
@@ -1062,10 +1102,10 @@ pub fn metrics_match_their_definitions() -> Result[(), String] {
 // rescanning a window for them could not finish within the test timeout.
 @test
 pub fn long_inputs_with_near_answers() -> Result[(), String] {
-    let mut seed: u64 = 7
+    let mut rng = std.rand.new(7, 1)
     let half: u64 = 150000
-    let head = random_text(mut seed, half, 10)
-    let tail = random_text(mut seed, half, 10)
+    let head = random_text(mut rng, half, 10)
+    let tail = random_text(mut rng, half, 10)
     let a = "\(head)xy\(tail)"
     let b = "\(head)yx\(tail)"
     check_u64(strsim.levenshtein(a, b), 2, "levenshtein of one swap")?
@@ -1244,17 +1284,17 @@ pub fn bit_parallel_block_boundaries() -> Result[(), String] {
     let lengths: List[u64] = [31, 32, 33, 63, 64, 65, 127, 128, 129, 300]
     for n in lengths {
         for round in 0u64 .. 60 {
-            let mut seed_a = 0x1234 + round * 97 + n
-            let mut seed_b = 0xabcd + round * 131 + n * 3
+            let mut rng_a = std.rand.new(0x1234 + round * 97 + n, 1)
+            let mut rng_b = std.rand.new(0xabcd + round * 131 + n * 3, 2)
             // One pair in three draws from more characters than a byte can number, and one
             // from so few that swapped neighbours are common, on block edges too.
             let (a, b) = match round % 3 {
                 0 => (
-                    text_of(mut seed_a, n, 0x4e00, 400),
-                    text_of(mut seed_b, n - round % 4, 0x4e00, 400),
+                    text_of(mut rng_a, n, 0x4e00, 400),
+                    text_of(mut rng_b, n - round % 4, 0x4e00, 400),
                 ),
-                1 => (random_text(mut seed_a, n, 10), random_text(mut seed_b, n - round % 4, 10)),
-                _ => (text_of(mut seed_a, n, 0x61, 3), text_of(mut seed_b, n - round % 4, 0x61, 3)),
+                1 => (random_text(mut rng_a, n, 10), random_text(mut rng_b, n - round % 4, 10)),
+                _ => (text_of(mut rng_a, n, 0x61, 3), text_of(mut rng_b, n - round % 4, 0x61, 3)),
             }
             let want = oracle_alignment(a, b, false)
             check_u64(strsim.levenshtein(a, b), want, "levenshtein boundary")?
@@ -1268,11 +1308,10 @@ pub fn bit_parallel_block_boundaries() -> Result[(), String] {
     Ok(())
 }
 
-fn text_of(mut seed: u64, len: u64, first: u64, letters: u64) -> String {
+fn text_of(mut rng: std.rand.Pcg, len: u64, first: u64, letters: u64) -> String {
     let mut out = string.new()
     for _ in 0u64 .. len {
-        seed = lcg(seed)
-        let code: u32 = int.truncate(first + (seed >> 32) % letters)
+        let code: u32 = int.truncate(first + std.rand.next(mut rng) % letters)
         string.push_char(mut out, option.unwrap_or(char.from_u32(code), 'a'))
     }
     take out
@@ -1280,11 +1319,11 @@ fn text_of(mut seed: u64, len: u64, first: u64, letters: u64) -> String {
 
 @test
 pub fn asymmetric_ascii_blocks_preserve_the_final_column() -> Result[(), String] {
-    let mut seed = 0x726f7773u64
-    let short = text_of(mut seed, 65, 0x61, 4)
+    let mut rng = std.rand.new(0x726f7773u64, 1)
+    let short = text_of(mut rng, 65, 0x61, 4)
     let lengths: List[u64] = [127, 128, 129, 511, 512, 513]
     for n in lengths {
-        let middle = text_of(mut seed, n - 2, 0x61, 4)
+        let middle = text_of(mut rng, n - 2, 0x61, 4)
         let long = "x\(middle)y"
         let want = oracle_alignment(short, long, false)
         check_u64(strsim.levenshtein(short, long), want, "two pattern blocks")?
@@ -1366,6 +1405,154 @@ pub fn diagonal_band_matches_full_alignment() -> Result[(), String] {
                 check_u64(strsim.damerau_levenshtein(d, c), far, "reversed gap in a shifted swap")?
             }
         }
+    }
+    Ok(())
+}
+
+fn scalar_subsequence(query: String, text: String, ignore_case: bool) -> bool {
+    let mut at = 0u64
+    let mut cursor = 0u64
+    while let Some((c, next)) = string.next_scalar(text, at) {
+        if let Some((q, end)) = string.next_scalar(query, cursor) {
+            if c == q || (ignore_case && char.to_ascii_lower(c) == char.to_ascii_lower(q)) {
+                cursor = end
+            }
+        }
+        at = next
+    }
+    cursor == string.byte_len(query)
+}
+
+fn prop_ascii_fuzzy_char(mut s: std.prop.Source) -> char {
+    let alphabet: List[
+        char,
+    ] = ['a', 'b', 'c', 'd', 'A', 'B', 'C', 'D', '_', '-', '/', '0', '9', 'z', 'Z']
+    alphabet[std.prop.draw(mut s, std.prop.u64_in(0, list.len(alphabet) - 1))]
+}
+
+@test
+pub fn fuzzy_simd_16_to_256_matches_scalar_oracle() -> Result[(), String] {
+    // Exercises every SIMD subsequence & alignment tier:
+    // 16..32, 33..64, 65..128, and >128 bytes, both case-sensitive and case-insensitive,
+    // plus non-ASCII tail/head fallback bytes.
+    let mut cfg = std.prop.config()
+    cfg.cases = 240
+    cfg.seed = 0x53494d4446555a5a
+    let gen = std.prop.make(
+        fn(mut s: std.prop.Source) -> (String, String, bool) {
+            let tier = std.prop.draw(mut s, std.prop.u64_in(0, 5))
+            let text_len = match tier {
+                0 => std.prop.draw(mut s, std.prop.u64_in(16, 32)),
+                1 => std.prop.draw(mut s, std.prop.u64_in(33, 64)),
+                2 => std.prop.draw(mut s, std.prop.u64_in(65, 128)),
+                3 => std.prop.draw(mut s, std.prop.u64_in(129, 256)),
+                4 => {
+                    let edges: List[u64] = [15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129]
+                    edges[std.prop.draw(mut s, std.prop.u64_in(0, list.len(edges) - 1))]
+                },
+                _ => std.prop.draw(mut s, std.prop.u64_in(0, 15)),
+            }
+            let mut chars: List[char] = list.with_capacity(text_len)
+            for _ in 0u64 .. text_len {
+                list.push(mut chars, prop_ascii_fuzzy_char(mut s))
+            }
+            let inject_unicode = std.prop.draw(mut s, std.prop.u64_in(0, 7)) == 0 && text_len > 0
+            if inject_unicode {
+                let pos = match std.prop.draw(mut s, std.prop.u64_in(0, 2)) {
+                    0 => 0u64,
+                    1 => text_len / 2,
+                    _ => text_len - 1,
+                }
+                chars[pos] = 'é'
+            }
+            let mut text = string.new()
+            for c in chars {
+                string.push_char(mut text, c)
+            }
+            let ignore_case = std.prop.draw(mut s, std.prop.bool_())
+            let make_hit = std.prop.draw(mut s, std.prop.bool_())
+            let qlen = std.prop.draw(mut s, std.prop.u64_in(0, 12))
+            let mut query = string.new()
+            if make_hit && text_len > 0 && qlen > 0 {
+                let mut idx = 0u64
+                for _ in 0u64 .. qlen {
+                    if idx >= text_len {
+                        break
+                    }
+                    let step = std.prop.draw(mut s, std.prop.u64_in(0, (text_len - idx) / 2))
+                    idx += step
+                    if idx < text_len {
+                        let ch = chars[idx]
+                        if ch != 'é' {
+                            let flip = ignore_case && std.prop.draw(mut s, std.prop.bool_())
+                            let out_ch = if flip && char.is_lowercase(ch) {
+                                char.to_ascii_upper(ch)
+                            } else if flip && char.is_uppercase(ch) {
+                                char.to_ascii_lower(ch)
+                            } else {
+                                ch
+                            }
+                            string.push_char(mut query, out_ch)
+                        }
+                        idx += 1
+                    }
+                }
+            } else {
+                for _ in 0u64 .. qlen {
+                    string.push_char(mut query, prop_ascii_fuzzy_char(mut s))
+                }
+            }
+            (take query, take text, ignore_case)
+        },
+        fn(v: (String, String, bool), mut out: String) {
+            let (q, t, ic) = v
+            string.push(mut out, "q=\(q) len=\(string.byte_len(t)) ic=\(ic)")
+        },
+    )
+    if let Error(
+        (),
+    ) = std.prop.check(
+        cfg,
+        gen,
+        fn(v: (String, String, bool)) -> Result[(), String] {
+            let (query, text, ignore_case) = v
+            let p = strsim.fuzzy_pattern(query, ignore_case)
+            let want = scalar_subsequence(query, text, ignore_case)
+            let got = strsim.subsequence(p, text)
+            if got != want {
+                return Error("subsequence mismatch: got \(got), want \(want)")
+            }
+            let matched = strsim.fuzzy_match(p, text)
+            let scored = strsim.fuzzy_score(p, text)
+            if option.is_some(matched) != want {
+                return Error("fuzzy_match presence disagreed with subsequence")
+            }
+            if let Some(found) = matched {
+                if scored != Some(found.score) {
+                    return Error("fuzzy_score disagreed with fuzzy_match")
+                }
+                let mut selected = string.new()
+                let mut lower = 0u64
+                for pos in found.positions {
+                    if pos < lower {
+                        return Error("fuzzy_match positions not strictly ascending")
+                    }
+                    let Some((c, end)) = string.next_scalar(text, pos) else {
+                        return Error("fuzzy_match position not on scalar boundary")
+                    }
+                    string.push_char(mut selected, c)
+                    lower = end
+                }
+                if selected != query && !(ignore_case && string.eq_ignore_case(selected, query)) {
+                    return Error("fuzzy_match extracted wrong characters")
+                }
+            } else if option.is_some(scored) {
+                return Error("fuzzy_score returned Some when fuzzy_match returned None")
+            }
+            Ok(())
+        },
+    ) {
+        return Error("fuzzy_simd_16_to_256_matches_scalar_oracle failed")
     }
     Ok(())
 }

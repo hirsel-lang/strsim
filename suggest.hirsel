@@ -90,7 +90,7 @@ pub fn suggest(
         },
     )
 
-    let mut out: List[Suggestion] = list.with_capacity(min2(limit, m))
+    let mut out: List[Suggestion] = list.with_capacity(std.order.min(limit, m))
     let mut prev_idx: u64 = 0
     for i in 0u64 .. m {
         if list.len(out) == limit {

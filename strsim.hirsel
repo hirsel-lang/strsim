@@ -12,24 +12,8 @@ pub type Suggestion: key {
     distance: u64,
 }
 
-fn min2(a: u64, b: u64) -> u64 noalloc {
-    if a < b {
-        a
-    } else {
-        b
-    }
-}
-
-fn max2(a: u64, b: u64) -> u64 noalloc {
-    if a > b {
-        a
-    } else {
-        b
-    }
-}
-
 fn min3(a: u64, b: u64, c: u64) -> u64 noalloc {
-    min2(a, min2(b, c))
+    std.order.min(a, std.order.min(b, c))
 }
 
 fn collect_chars(s: String) -> List[char] {
@@ -85,7 +69,7 @@ fn differing_range_simd_suffix(
 }
 
 fn common_prefix_bytes(left: Bytes, right: Bytes) -> u64 noalloc {
-    let shorter = min2(list.len(left), list.len(right))
+    let shorter = std.order.min(list.len(left), list.len(right))
     let mut start: u64 = 0
     if shorter >= 16 && left[0] == right[0] {
         start = differing_range_simd_prefix(left, right, shorter)
@@ -257,7 +241,7 @@ fn myers_score(state: List[(u64, u64)], long_len: u64, short_len: u64) -> u64 no
     let mut score = long_len
     for b in 0u64 .. blocks {
         let (pv, mv) = state[b]
-        score = column_score(score, pv, mv, min2(64, short_len - b * 64))
+        score = column_score(score, pv, mv, std.order.min(64, short_len - b * 64))
     }
     score
 }
@@ -486,9 +470,9 @@ pub fn levenshtein(a: String, b: String) -> u64 {
         (b_mid, a_mid, a_len)
     }
     if short_len <= 64 {
-        return levenshtein_scalars_myers64(long, short, max2(a_len, b_len), short_len)
+        return levenshtein_scalars_myers64(long, short, std.order.max(a_len, b_len), short_len)
     }
-    unicode_blocks(long, short, max2(a_len, b_len), short_len, false)
+    unicode_blocks(long, short, std.order.max(a_len, b_len), short_len, false)
 }
 
 // The rows of a short string of at most 64 scalars that hold each scalar, as an
@@ -557,7 +541,7 @@ pub fn normalized_levenshtein(a: String, b: String) -> f64 {
     let a_len = string.scalar_count(a)
     let b_len = string.scalar_count(b)
     let dist = levenshtein(a, b)
-    1.0 - float.from_int(dist) / float.from_int(max2(a_len, b_len))
+    1.0 - float.from_int(dist) / float.from_int(std.order.max(a_len, b_len))
 }
 
 fn osa_ascii_hyyro64(long: Bytes, short: Bytes) -> u64 noalloc {
@@ -612,7 +596,7 @@ fn osa_ascii_tiny(long: Bytes, short: Bytes) -> u64 noalloc {
             }
             let mut d = min3(curr[j] + 1, prev[j + 1] + 1, sub)
             if i > 0 && j > 0 && a_ch != b_ch && a_ch == prev_b && b_ch == prev_a {
-                d = min2(d, prev_two[j - 1] + 1)
+                d = std.order.min(d, prev_two[j - 1] + 1)
             }
             curr[j + 1] = d
             prev_b = b_ch
@@ -684,9 +668,9 @@ pub fn osa_distance(a: String, b: String) -> u64 {
         (b_mid, a_mid, a_len)
     }
     if short_len <= 64 {
-        return osa_scalars_hyyro64(long, short, max2(a_len, b_len), short_len)
+        return osa_scalars_hyyro64(long, short, std.order.max(a_len, b_len), short_len)
     }
-    unicode_blocks(long, short, max2(a_len, b_len), short_len, true)
+    unicode_blocks(long, short, std.order.max(a_len, b_len), short_len, true)
 }
 
 fn osa_scalars_hyyro64(long: String, short: String, long_len: u64, short_len: u64) -> u64 noalloc {
@@ -742,7 +726,7 @@ fn osa_score(state: List[(u64, u64, u64, u64)], long_len: u64, short_len: u64) -
     let mut score = long_len
     for b in 0u64 .. blocks {
         let (vp, vn, _, _) = state[b]
-        score = column_score(score, vp, vn, min2(64, short_len - b * 64))
+        score = column_score(score, vp, vn, std.order.min(64, short_len - b * 64))
     }
     score
 }
@@ -760,7 +744,7 @@ cold fn osa_unicode_strips(long: String, short: String, short_len: u64) -> u64 {
     let mut score = long_len
     let mut start = 0u64
     while start < short_len {
-        let rows = min2(short_len - start, 64)
+        let rows = std.order.min(short_len - start, 64)
         for j in 0u64 .. rows {
             let id: u64 = int.narrow(short_ids[start + j])
             peq[id] = peq[id] | (1u64 << j)
@@ -862,7 +846,7 @@ fn dl_word(long: String, short: String, rows: u64) -> u64 noalloc {
 fn dl_band[T: integer](columns: List[T], rows: List[T], symbols: u64) -> u64 {
     let len = list.len(rows)
     let mut masks = list.filled(symbols, 0u64)
-    for r in 0u64 .. min2(32, len) {
+    for r in 0u64 .. std.order.min(32, len) {
         let id: u64 = int.narrow(rows[r])
         masks[id] = masks[id] | (1u64 << r)
     }
@@ -919,7 +903,7 @@ fn dl_blocks[T: integer](columns: List[T], rows: List[T], symbols: u64) -> u64 {
     let mut carry = list.filled(list.len(columns), 1u8)
     let mut start = 0u64
     while start < short_len {
-        let count = min2(64, short_len - start)
+        let count = std.order.min(64, short_len - start)
         let last = count - 1
         for j in 0u64 .. count {
             let id: u64 = int.narrow(rows[start + j])
@@ -1006,7 +990,7 @@ fn dl_ascii_large(a: Bytes, b: Bytes, band: u64) -> u64 {
     let mut r: List[u64] = list.with_capacity(size)
     list.push(mut r, max_val)
     for j in 0u64 .. len2 + 1 {
-        list.push(mut r, min2(j, max_val))
+        list.push(mut r, std.order.min(j, max_val))
     }
 
     for i0 in 0u64 .. len1 {
@@ -1015,11 +999,11 @@ fn dl_ascii_large(a: Bytes, b: Bytes, band: u64) -> u64 {
         let tmp = replace(mut r, take r1)
         r1 = take tmp
         let mut last_col_plus1: u64 = 0
-        let first = max2(1, int.saturating_sub(i, band))
-        let last = min2(len2, i + band)
+        let first = std.order.max(1, int.saturating_sub(i, band))
+        let last = std.order.min(len2, i + band)
         let mut last_i2l1 = r[first]
         r[first] = if first == 1 {
-            min2(i, max_val)
+            std.order.min(i, max_val)
         } else {
             max_val
         }
@@ -1048,16 +1032,16 @@ fn dl_ascii_large(a: Bytes, b: Bytes, band: u64) -> u64 {
                 let i_diff = (i + 1) - k_plus1
                 if j_diff == 1 {
                     let transpose = fr[j + 1] + i_diff
-                    temp = min2(temp, transpose)
+                    temp = std.order.min(temp, transpose)
                 } else if i_diff == 1 {
                     let transpose = t + j_diff
-                    temp = min2(temp, transpose)
+                    temp = std.order.min(temp, transpose)
                 }
             }
 
             last_i2l1 = r[j + 1]
             r[j + 1] = temp
-            best = min2(best, temp)
+            best = std.order.min(best, temp)
         }
         if best > band {
             return max_val
@@ -1069,7 +1053,7 @@ fn dl_ascii_large(a: Bytes, b: Bytes, band: u64) -> u64 {
         ascii_rows[int.widen(ch1)] = i + 1
     }
 
-    min2(r[len2 + 1], max_val)
+    std.order.min(r[len2 + 1], max_val)
 }
 
 /// Calculates the true unrestricted Damerau-Levenshtein distance between `a` and `b`.
@@ -1105,10 +1089,10 @@ pkg fn damerau_levenshtein_within(full_a: String, full_b: String, cutoff: u64) -
     let b = string.slice(full_b, start, end_b)
     let len1 = string.scalar_count(a)
     let len2 = string.scalar_count(b)
-    let longest = max2(len1, len2)
-    let band = min2(longest, cutoff)
+    let longest = std.order.max(len1, len2)
+    let band = std.order.min(longest, cutoff)
     let max_val = band + 1
-    if longest - min2(len1, len2) > band {
+    if longest - std.order.min(len1, len2) > band {
         return max_val
     }
     if len1 == 0 || len2 == 0 {
@@ -1131,11 +1115,11 @@ pkg fn damerau_levenshtein_within(full_a: String, full_b: String, cutoff: u64) -
     }
     if len1 == 1 {
         let (ch, _) = option.unwrap(string.next_scalar(a, 0))
-        return min2(single_scalar_distance(b, len2, ch), max_val)
+        return std.order.min(single_scalar_distance(b, len2, ch), max_val)
     }
     if len2 == 1 {
         let (ch, _) = option.unwrap(string.next_scalar(b, 0))
-        return min2(single_scalar_distance(a, len1, ch), max_val)
+        return std.order.min(single_scalar_distance(a, len1, ch), max_val)
     }
     let (long, short, short_len) = if len1 >= len2 {
         (a, b, len2)
@@ -1143,7 +1127,7 @@ pkg fn damerau_levenshtein_within(full_a: String, full_b: String, cutoff: u64) -
         (b, a, len1)
     }
     if short_len <= 64 {
-        return min2(dl_word(long, short, short_len), max_val)
+        return std.order.min(dl_word(long, short, short_len), max_val)
     }
     if band == longest {
         if len1 == a_bytes && len2 == b_bytes {
@@ -1174,7 +1158,7 @@ pkg fn damerau_levenshtein_within(full_a: String, full_b: String, cutoff: u64) -
     let mut r: List[u64] = list.with_capacity(size)
     list.push(mut r, max_val)
     for j in 0u64 .. len2 + 1 {
-        list.push(mut r, min2(j, max_val))
+        list.push(mut r, std.order.min(j, max_val))
     }
 
     let mut at_a: u64 = 0
@@ -1185,13 +1169,13 @@ pkg fn damerau_levenshtein_within(full_a: String, full_b: String, cutoff: u64) -
         // Row and column indices are stored shifted by +1 (0 = unseen) so all
         // distance differences remain strictly positive unsigned u64 values.
         let mut last_col_plus1: u64 = 0
-        let first = max2(1, int.saturating_sub(i, band))
-        let last = min2(len2, i + band)
+        let first = std.order.max(1, int.saturating_sub(i, band))
+        let last = std.order.min(len2, i + band)
         // Save D[i-2, first-1] before overwriting the left guard. A transpose
         // starting farther left already costs more than the band permits.
         let mut last_i2l1 = r[first]
         r[first] = if first == 1 {
-            min2(i, max_val)
+            std.order.min(i, max_val)
         } else {
             max_val
         }
@@ -1221,16 +1205,16 @@ pkg fn damerau_levenshtein_within(full_a: String, full_b: String, cutoff: u64) -
                 let i_diff = (i + 1) - k_plus1
                 if j_diff == 1 {
                     let transpose = fr[j + 1] + i_diff
-                    temp = min2(temp, transpose)
+                    temp = std.order.min(temp, transpose)
                 } else if i_diff == 1 {
                     let transpose = t + j_diff
-                    temp = min2(temp, transpose)
+                    temp = std.order.min(temp, transpose)
                 }
             }
 
             last_i2l1 = r[j + 1]
             r[j + 1] = temp
-            best = min2(best, temp)
+            best = std.order.min(best, temp)
         }
         if best > band {
             return max_val
@@ -1244,7 +1228,7 @@ pkg fn damerau_levenshtein_within(full_a: String, full_b: String, cutoff: u64) -
         i += 1
     }
 
-    min2(r[len2 + 1], max_val)
+    std.order.min(r[len2 + 1], max_val)
 }
 
 /// Calculates a normalized unrestricted Damerau-Levenshtein similarity score
@@ -1258,7 +1242,7 @@ pub fn normalized_damerau_levenshtein(a: String, b: String) -> f64 {
     let len1 = string.scalar_count(a)
     let len2 = string.scalar_count(b)
     let dist = damerau_levenshtein(a, b)
-    1.0 - float.from_int(dist) / float.from_int(max2(len1, len2))
+    1.0 - float.from_int(dist) / float.from_int(std.order.max(len1, len2))
 }
 
 fn hamming_ascii_simd(ab: Bytes, bb: Bytes, n: u64) -> (u64, u64) noalloc {
@@ -1375,7 +1359,7 @@ fn jaro_short(a: String, b: String, window: u64) -> (u64, u64) noalloc {
         if lo >= 64 {
             break
         }
-        let hi = min2(64, i + window + 1)
+        let hi = std.order.min(64, i + window + 1)
         let code = char.to_u32(ch)
         let free = right.masks[row_slot(right, code)] & ~used & jaro_window(lo, hi)
         if free != 0 {
@@ -1422,14 +1406,14 @@ fn jaro_queues[T: integer](
         first[symbol] = j
     }
     // Matched symbols in column order, with room for one unmatched write.
-    let columns = min2(list.len(left), rows + window)
+    let columns = std.order.min(list.len(left), rows + window)
     let mut matched: List[T] = list.filled(columns + 1, 0)
     let mut count = 0u64
     for i in 0u64 .. columns {
         let symbol = left[i]
         let at: u64 = int.narrow(symbol)
         let lo = int.saturating_sub(i, window)
-        let hi = min2(i + window, rows - 1)
+        let hi = std.order.min(i + window, rows - 1)
         let mut slot = first[at]
         while slot < lo {
             slot = following[slot]
@@ -1475,7 +1459,7 @@ fn jaro_queues[T: integer](
 fn jaro_ascii_small_scan(ab: Bytes, bb: Bytes) -> f64 noalloc {
     let a_len = list.len(ab)
     let b_len = list.len(bb)
-    let search_range = int.saturating_sub(max2(a_len, b_len) / 2, 1)
+    let search_range = int.saturating_sub(std.order.max(a_len, b_len) / 2, 1)
     let mut a_mask: u64 = 0
     let mut b_mask: u64 = 0
     let mut matches: u64 = 0
@@ -1484,7 +1468,7 @@ fn jaro_ascii_small_scan(ab: Bytes, bb: Bytes) -> f64 noalloc {
         if lo >= b_len {
             break
         }
-        let hi = min2(b_len, i + search_range + 1)
+        let hi = std.order.min(b_len, i + search_range + 1)
         let ch = ab[i]
         for j in lo .. hi {
             let bit = 1u64 << j
@@ -1517,7 +1501,7 @@ fn jaro_ascii_small_scan(ab: Bytes, bb: Bytes) -> f64 noalloc {
 fn jaro_ascii_bit64(ab: Bytes, bb: Bytes) -> f64 noalloc {
     let a_len = list.len(ab)
     let b_len = list.len(bb)
-    let search_range = int.saturating_sub(max2(a_len, b_len) / 2, 1)
+    let search_range = int.saturating_sub(std.order.max(a_len, b_len) / 2, 1)
     let mut peq: Inline[u64, 128] = [0; 128]
     for j in 0u64 .. b_len {
         let idx: u64 = int.widen(bb[j])
@@ -1531,7 +1515,7 @@ fn jaro_ascii_bit64(ab: Bytes, bb: Bytes) -> f64 noalloc {
         if lo >= b_len {
             break
         }
-        let hi = min2(b_len, i + search_range + 1)
+        let hi = std.order.min(b_len, i + search_range + 1)
         let win = jaro_window(lo, hi)
         let cand = peq[int.widen(ab[i])] & (~b_mask) & win
         if cand != 0 {
@@ -1572,7 +1556,7 @@ pub fn jaro(a: String, b: String) -> f64 {
     }
     let ab = string.as_bytes(a)
     let bb = string.as_bytes(b)
-    if list.len(ab) <= 64 && list.len(bb) <= 64 && is_ascii_bytes(ab) && is_ascii_bytes(bb) {
+    if list.len(ab) <= 64 && list.len(bb) <= 64 && list.is_ascii(ab) && list.is_ascii(bb) {
         if list.len(bb) <= 16 {
             return jaro_ascii_small_scan(ab, bb)
         }
@@ -1580,10 +1564,10 @@ pub fn jaro(a: String, b: String) -> f64 {
     }
 
     let start = common_prefix_bytes(ab, bb)
-    if is_ascii_bytes(ab) && is_ascii_bytes(bb) {
+    if list.is_ascii(ab) && list.is_ascii(bb) {
         let n = list.len(ab)
         let m = list.len(bb)
-        let window = int.saturating_sub(max2(n, m) / 2, 1)
+        let window = int.saturating_sub(std.order.max(n, m) / 2, 1)
         let (count, unordered) = if start == n || start == m {
             (0u64, 0u64)
         } else {
@@ -1602,7 +1586,7 @@ pub fn jaro(a: String, b: String) -> f64 {
     if rows <= 64 {
         let a_len = prefix + string.scalar_count(left)
         let b_len = prefix + string.scalar_count(right)
-        let window = int.saturating_sub(max2(a_len, b_len) / 2, 1)
+        let window = int.saturating_sub(std.order.max(a_len, b_len) / 2, 1)
         let (count, unordered) = jaro_short(left, right, window)
         return jaro_score(a_len, b_len, prefix + count, unordered)
     }
@@ -1610,7 +1594,7 @@ pub fn jaro(a: String, b: String) -> f64 {
     let (columns, codes, ids) = scalar_ids(left, right, string.byte_len(left), rows)
     let a_len = prefix + list.len(columns)
     let b_len = prefix + list.len(codes)
-    let window = int.saturating_sub(max2(a_len, b_len) / 2, 1)
+    let window = int.saturating_sub(std.order.max(a_len, b_len) / 2, 1)
     let mut first = list.filled(ids, list.len(codes))
     let (count, unordered) = jaro_queues(columns, codes, mut first, window)
     jaro_score(a_len, b_len, prefix + count, unordered)
@@ -1974,7 +1958,7 @@ fn sorensen_dice_ascii_large(ab: Bytes, bb: Bytes) -> f64 {
 pub fn sorensen_dice(a: String, b: String) -> f64 {
     let ab = string.as_bytes(a)
     let bb = string.as_bytes(b)
-    if is_ascii_bytes(ab) && is_ascii_bytes(bb) {
+    if list.is_ascii(ab) && list.is_ascii(bb) {
         let na = list.len(ab)
         if na <= 25 {
             return sorensen_dice_ascii_tiny(ab, bb)
@@ -2119,7 +2103,7 @@ cold fn levenshtein_unicode_myers(long: String, short: String, short_len: u64) -
     let mut score = long_len
     let mut start = 0u64
     while start < short_len {
-        let rows = min2(short_len - start, 64)
+        let rows = std.order.min(short_len - start, 64)
         for j in 0u64 .. rows {
             let id: u64 = int.widen(short_ids[start + j])
             peq[id] = peq[id] | (1u64 << j)

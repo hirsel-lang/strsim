@@ -45,10 +45,11 @@ jobs:
         hirsel.ai/strsim@1/laws/triangle_inequality_property
         hirsel.ai/strsim@1/laws/banded_distance_matches_full
         hirsel.ai/strsim@1/laws/fuzzy_scores_and_optimal_byte_positions
+        hirsel.ai/strsim@1/laws/fuzzy_simd_16_to_256_matches_scalar_oracle
         hirsel.ai/strsim@1/laws/fuzzy_subsequence_and_trace_agree_on_all_short_candidates
         hirsel.ai/strsim@1/laws/shared_prefix_keeps_the_full_jaro_window
         hirsel.ai/strsim@1/laws/unrestricted_swaps_at_word_boundaries
         hirsel.ai/strsim@1/laws/asymmetric_ascii_blocks_preserve_the_final_column
         hirsel.ai/strsim@1/laws/unicode_masks_distinguish_colliding_scalars
         hirsel.ai/strsim@1/laws/diagonal_band_matches_full_alignment
-      floors: '{".": 28}'
+      floors: '{".": 29}'
